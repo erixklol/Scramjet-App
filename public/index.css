@@ -1,12 +1,12 @@
 /* Gurt's Browser visual layer, November 2026. Proxy IDs and frame contract retained. */
 :root {
 	color-scheme: dark;
-	--bg: #100d19;
-	--surface: #1a1528;
-	--text: #f6f2ff;
-	--muted: #b3a9c7;
-	--accent: #b79aff;
-	--border: #3b304f;
+	--bg: #101010;
+	--surface: #191919;
+	--text: #f3f3f3;
+	--muted: #a3a3a3;
+	--accent: #dadada;
+	--border: #333333;
 }
 * {
 	box-sizing: border-box;
@@ -29,7 +29,7 @@ body {
 	display: flex;
 	flex-direction: column;
 	background:
-		radial-gradient(ellipse at 50% 35%, #31204480, transparent 57%), var(--bg);
+		radial-gradient(ellipse at 50% 35%, #24242480, transparent 57%), var(--bg);
 }
 a {
 	color: inherit;
@@ -69,7 +69,7 @@ button {
 	place-items: center;
 	width: 34px;
 	height: 34px;
-	background: #b79aff18;
+	background: #dadada18;
 	color: var(--accent);
 	border: 1px solid var(--border);
 	border-radius: 11px;
@@ -101,12 +101,12 @@ button {
 	height: 78px;
 	margin: 0 auto 28px;
 	border-radius: 25px;
-	border: 1px solid #b79aff55;
+	border: 1px solid #dadada55;
 	color: var(--accent);
 	font-size: 52px;
-	background: linear-gradient(145deg, #35264d, #191423);
+	background: linear-gradient(145deg, #262626, #171717);
 	box-shadow:
-		0 0 64px #9a65ee20,
+		0 0 64px #ffffff0a,
 		inset 0 1px #ffffff12;
 }
 .eyebrow {
@@ -136,9 +136,9 @@ h1 span {
 	display: flex;
 	align-items: center;
 	gap: 12px;
-	background: linear-gradient(120deg, #211b30, #191523);
+	background: linear-gradient(120deg, #202020, #191919);
 	padding: 9px 10px 9px 22px;
-	border: 1px solid #645078;
+	border: 1px solid #3d3d3d;
 	border-radius: 20px;
 	box-shadow:
 		0 14px 50px #00000030,
@@ -150,7 +150,7 @@ h1 span {
 #sj-form:focus-within {
 	border-color: var(--accent);
 	box-shadow:
-		0 0 0 4px #b79aff15,
+		0 0 0 4px #dadada15,
 		0 14px 50px #00000030;
 }
 .search-icon {
@@ -178,9 +178,9 @@ h1 span {
 	padding: 14px 20px;
 	min-height: 48px;
 	cursor: pointer;
-	color: #20132d;
+	color: #111111;
 	font-weight: 700;
-	background: linear-gradient(130deg, #d2bdff, #b392ef);
+	background: linear-gradient(130deg, #eeeeee, #cfcfcf);
 	transition:
 		transform 0.18s,
 		filter 0.18s;
@@ -243,9 +243,9 @@ h1 span {
 #sj-frame {
 	border: none;
 	position: fixed;
-	inset: 0;
+	inset: 42px 0 0;
 	width: 100%;
-	height: 100%;
+	height: calc(100% - 42px);
 	z-index: 10;
 	background: #111;
 }
@@ -387,7 +387,7 @@ h1 span {
 #proxy-mode {
 	float: right;
 	border-radius: 99px;
-	background: #b79aff25;
+	background: #dadada25;
 	color: var(--accent);
 	padding: 3px 10px;
 	font-size: 12px;
@@ -451,22 +451,106 @@ h1 span {
 	color: var(--text);
 	overflow-wrap: anywhere;
 }
-/* The homepage entrance transform must not trap the fixed settings below the frame. */
+/* A compact toolbar, never a permanent settings overlay. */
+#browse-toolbar {
+	display: none;
+}
+body:has(#sj-frame) #browse-toolbar {
+	position: fixed;
+	z-index: 13;
+	inset: 0 0 auto;
+	height: 42px;
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding: 0 12px;
+	border-bottom: 1px solid var(--border);
+	background: var(--bg);
+	font-size: 12px;
+	color: var(--muted);
+}
+#browser-home,
+#open-chess {
+	cursor: pointer;
+	background: var(--surface);
+	color: var(--text);
+	border: 1px solid var(--border);
+	border-radius: 8px;
+	padding: 7px 12px;
+	font-weight: 600;
+}
+#browser-home:hover,
+#open-chess:hover {
+	background: #303030;
+}
 body:has(#sj-frame) .browser-home {
 	animation: none;
 	transform: none;
 }
 body:has(#sj-frame) .proxy-settings {
 	position: fixed;
-	right: 12px;
-	top: 12px;
+	right: 8px;
+	top: 5px;
+	margin: 0;
+	padding: 0;
 	z-index: 15;
-	width: min(620px, calc(100vw - 24px));
-	max-height: 85vh;
+	width: auto;
+	border: 0;
+	background: transparent;
+}
+body:has(#sj-frame) .proxy-settings summary {
+	min-height: 32px;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	font-size: 12px;
+	padding: 4px 9px;
+	background: var(--surface);
+	border: 1px solid var(--border);
+	border-radius: 7px;
+	list-style: none;
+}
+body:has(#sj-frame) .proxy-settings summary::-webkit-details-marker {
+	display: none;
+}
+body:has(#sj-frame) .proxy-panel {
+	position: absolute;
+	right: 0;
+	top: 36px;
+	width: min(440px, calc(100vw - 16px));
+	max-height: calc(100dvh - 50px);
 	overflow: auto;
+	padding: 16px;
+	background: var(--surface);
+	border: 1px solid var(--border);
+	border-radius: 10px;
 	box-shadow: 0 12px 40px #0008;
 }
+.chess-launch {
+	display: flex;
+	gap: 12px;
+	align-items: center;
+	justify-content: space-between;
+	text-align: left;
+	margin: 22px 0 0;
+	padding: 16px;
+	border: 1px solid var(--border);
+	border-radius: 12px;
+	background: var(--surface);
+}
+.chess-launch p {
+	margin: 5px 0 0;
+	color: var(--muted);
+	font-size: 12px;
+}
 @media (max-width: 520px) {
+	#browse-toolbar > span {
+		display: none;
+	}
+	.chess-launch {
+		align-items: flex-start;
+		flex-direction: column;
+	}
 	.proxy-grid {
 		grid-template-columns: 1fr;
 	}

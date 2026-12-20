@@ -14,3 +14,7 @@ Validation:
 - Existing dependencies installed without changing package.json or pnpm-lock.yaml. npm reported 3 dependency advisories; no dependency upgrade is included.
 
 No service-worker, Wisp, WebSocket, transport, search engine or navigation JavaScript changes. No automatic merge or deployment.
+
+## December 2026 update
+
+The homepage uses grayscale tokens and a compact 42px browsing toolbar. The proxy panel is collapsed when a destination opens; clicking Proxy Settings opens a bounded panel. Chess.com launches the official destination using the verified Custom route. Live provider and destination compatibility remain to be checked after deployment.

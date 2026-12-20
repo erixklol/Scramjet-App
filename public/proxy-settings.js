@@ -1,13 +1,14 @@
 import { importProxy, manualProxy } from "./proxy-config.js";
 export function initProxySettings(connection) {
 	const $ = (id) => document.getElementById(id);
-	const control = new SharedWorker("/proxy-worker.js?v=1", "bare-mux-worker");
+	const control = new SharedWorker("/proxy-worker.js?v=2", "bare-mux-worker");
 	let resolveReady;
 	const ready = new Promise((resolve) => {
 		resolveReady = resolve;
 	});
 	let generation = null,
 		mode = "default",
+		connectionState = "connecting",
 		busy = false;
 	let engine;
 	let testWorker;
@@ -57,10 +58,26 @@ export function initProxySettings(connection) {
 	$("proxy-url").addEventListener("input", importDetails);
 	$("proxy-url").addEventListener("paste", () => setTimeout(importDetails, 0));
 	const heartbeat = () => control.port.postMessage({ control: "heartbeat" });
+	control.onerror = () => {
+		connectionState = "failed";
+		$("proxy-mode").textContent = "Unavailable";
+		status(
+			"Could not load the connection worker. Close any older Gurt's Browser tabs, then reload."
+		);
+		resolveReady();
+	};
 	control.port.onmessage = ({ data }) => {
 		if (data.spawn) {
 			engine?.port.close();
-			engine = new SharedWorker("/proxy-transport-worker.js", data.engineName);
+			engine = new SharedWorker("/proxy-transport-worker.js?v=2", {
+				name: data.engineName,
+				type: "module",
+			});
+			engine.onerror = () =>
+				control.port.postMessage({
+					control: "engine-error",
+					generation: data.spawn,
+				});
 			if (data.attach)
 				control.port.postMessage(
 					{ engine: engine.port, generation: data.spawn },
@@ -69,16 +86,29 @@ export function initProxySettings(connection) {
 			return;
 		}
 		mode = data.mode;
-		$("proxy-mode").textContent = mode === "custom" ? "Custom" : "Default";
+		connectionState = data.connectionState;
+		$("proxy-mode").textContent =
+			(mode === "custom" ? "Custom" : "Default") +
+			(data.connectionState === "ready"
+				? " — connected"
+				: data.connectionState === "failed"
+					? " — failed"
+					: " — connecting");
 		if (generation !== data.generation) {
 			document.getElementById("sj-frame")?.remove();
-			status(
-				mode === "custom"
-					? "Custom transport selected. Test the connection before browsing."
-					: "Default restored. Existing browsing frames were closed."
-			);
+			$("proxy-choice").value = mode;
+			$("proxy-fields").disabled = mode !== "custom";
 			clear();
 		}
+		status(
+			data.connectionState === "ready"
+				? data.exitIP
+					? "Connected. Verified exit IP: " + data.exitIP
+					: "Default transport ready. Test Connection to check its exit IP."
+				: data.connectionState === "failed"
+					? data.connectionError
+					: "Initializing transport and verifying exit IP…"
+		);
 		generation = data.generation;
 		resolveReady();
 	};
@@ -123,9 +153,10 @@ export function initProxySettings(connection) {
 			]);
 			clear();
 		} catch {
-			status(
-				"Could not change connection. Close all Gurt's Browser tabs and reopen before continuing."
-			);
+			if (connectionState !== "failed")
+				status(
+					"Connection was not activated. Retry after checking the proxy settings."
+				);
 		} finally {
 			setBusy(false);
 		}
@@ -162,12 +193,13 @@ export function initProxySettings(connection) {
 			const custom = $("proxy-choice").value === "custom";
 			const proxy = custom ? configuredProxy() : null;
 			stage = "connection";
-			testWorker = new SharedWorker(
-				"/proxy-transport-worker.js",
-				"gurt-test-" + crypto.randomUUID()
-			);
+			testWorker = new SharedWorker("/proxy-transport-worker.js?v=2", {
+				name: "gurt-test-" + crypto.randomUUID(),
+				type: "module",
+			});
 			testWorker.port.postMessage({
 				configure: {
+					verify: true,
 					websocket:
 						(location.protocol === "https:" ? "wss://" : "ws://") +
 						location.host +
@@ -181,6 +213,9 @@ export function initProxySettings(connection) {
 			const result = new Promise((resolve, reject) => {
 				reply.onmessage = ({ data }) =>
 					data.type === "error" ? reject(data.error) : resolve(data.fetch);
+				testWorker.port.onmessage = ({ data }) => {
+					if (data.state === "failed") reject(new Error(data.message));
+				};
 				testWorker.onerror = () =>
 					reject(new Error("Worker initialization failed"));
 			});
@@ -223,13 +258,32 @@ export function initProxySettings(connection) {
 			);
 		} catch (error) {
 			if (generation !== testedGeneration) return;
+			const safeMessages = [
+				"Transport initialization failed.",
+				"Proxy verification request failed.",
+				"Proxy authentication failed.",
+				"Proxy hostname could not be resolved.",
+				"Destination hostname could not be resolved.",
+				"Proxy or destination is unreachable.",
+				"Connection timed out.",
+				"TLS connection failed.",
+				"TLS certificate validation failed.",
+				"SOCKS negotiation failed. Check credentials and provider access rules.",
+				"Worker initialization failed",
+				"Test timed out",
+				"IP check failed",
+			];
+			const detail = safeMessages.includes(error?.message)
+				? error.message
+				: "Connection failed during request or response processing.";
 			const code = /(?:Transport code|error code) (\d{1,3})\b/.exec(
 				String(error?.message || "")
 			)?.[1];
 			status(
 				stage === "settings"
 					? "Enter valid proxy fields before testing. Check host and port (1–65535)."
-					: "Connection test failed or timed out. Check host, port, credentials, provider IP allowlist and availability. No automatic fallback to Default was used." +
+					: detail +
+							" No fallback to Default was used." +
 							(code ? " Transport code " + code + "." : "")
 			);
 		} finally {
@@ -239,5 +293,9 @@ export function initProxySettings(connection) {
 			setBusy(false);
 		}
 	};
-	return { ready, control };
+	return {
+		ready,
+		control,
+		getState: () => ({ mode, connectionState, generation }),
+	};
 }

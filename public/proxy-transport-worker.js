@@ -1,64 +1,139 @@
-/* Disposable worker: terminating it clears credentials and closes old connections.
- * Upstream BareMux 2.1.9 worker protocol is retained; suppress its object/error logging.
- */
-for (const method of ["log", "info", "debug", "warn", "error"])
-	console[method] = () => {};
-importScripts("/baremux/worker.js");
-const connect = self.onconnect;
-const upstream = {};
-connect({ ports: [upstream] });
-let configured = false;
-let failed = false;
-const queued = [];
-function handle({ data }) {
-	if (data.shutdown) {
-		self.close();
-		return;
-	}
-	if (data.configure) {
-		const channel = new MessageChannel();
-		upstream.onmessage({
-			data: {
-				message: {
-					type: "set",
-					client: {
-						function:
-							'const {default:T}=await import("/personal-curl/index.mjs");return [T,"/libcurl/index.mjs"];',
-						args: [data.configure],
-					},
-				},
-				port: channel.port2,
-			},
-		});
-		channel.port1.onmessage = ({ data: result }) => {
-			configured = result.type === "set";
-			failed = !configured;
-			channel.port1.close();
-			for (const item of queued.splice(0)) {
-				if (configured) upstream.onmessage({ data: item });
-				else
-					item.port.postMessage({
-						type: "error",
-						error: new Error("Transport configuration failed."),
-					});
-			}
-		};
-	} else {
-		if (failed) {
-			data.port.postMessage({
-				type: "error",
-				error: new Error("Transport configuration failed."),
-			});
+import CurlTransport from "/personal-curl/index.mjs";
+/* BareMux wire-compatible transport host. No dynamic function evaluation or transport logging. */
+let client;
+let initialization;
+let verified = false;
+const quiet = () => {};
+for (const key of ["log", "info", "debug", "warn", "error"])
+	console[key] = quiet;
+function diagnostic(error, phase) {
+	const code = /(?:error code|Transport code) (\d{1,3})\b/i.exec(
+		String(error?.message || "")
+	)?.[1];
+	const messages = {
+		5: "Proxy hostname could not be resolved.",
+		6: "Destination hostname could not be resolved.",
+		7: "Proxy or destination is unreachable.",
+		28: "Connection timed out.",
+		35: "TLS connection failed.",
+		60: "TLS certificate validation failed.",
+		67: "Proxy authentication failed.",
+		97: "SOCKS negotiation failed. Check credentials and provider access rules.",
+	};
+	return (
+		(code && messages[code]) ||
+		(phase === "initialize"
+			? "Transport initialization failed."
+			: "Proxy verification request failed.")
+	);
+}
+async function initialize(options, owner) {
+	let phase = "initialize";
+	try {
+		client = new CurlTransport(options);
+		await client.init();
+		// The normal default route should not depend on a third-party IP-check service.
+		// A custom route and explicit connection tests require successful verification.
+		if (!options.proxy && !options.verify) {
+			verified = true;
+			owner.postMessage({ state: "ready", ip: "" });
 			return;
 		}
-		if (!configured) {
-			queued.push(data);
-			return;
-		}
-		upstream.onmessage({ data });
+		phase = "verify";
+		const response = await client.request(
+			new URL("https://api.ipify.org?format=json"),
+			"GET",
+			undefined,
+			{},
+			null
+		);
+		if (response.status !== 200) throw new Error();
+		const body = await new Response(response.body).json();
+		if (typeof body.ip !== "string" || !/^[0-9a-fA-F:.]+$/.test(body.ip))
+			throw new Error();
+		verified = true;
+		owner.postMessage({ state: "ready", ip: body.ip });
+	} catch (error) {
+		const message = diagnostic(error, phase);
+		owner.postMessage({ state: "failed", message });
+		throw new Error(message);
 	}
 }
 self.onconnect = ({ ports: [port] }) => {
-	port.onmessage = handle;
+	port.onmessage = async ({ data }) => {
+		if (data.shutdown) {
+			self.close();
+			return;
+		}
+		if (data.configure) {
+			if (initialization) return;
+			initialization = initialize(data.configure, port);
+			initialization.catch(quiet);
+			return;
+		}
+		const { message, port: reply } = data;
+		if (!message || !reply) return;
+		if (message.type === "ping") {
+			reply.postMessage({ type: "pong" });
+			return;
+		}
+		try {
+			if (!initialization) throw new Error("Transport initialization failed.");
+			await initialization;
+			if (!verified) throw new Error("Transport initialization failed.");
+			if (message.type === "fetch") {
+				const f = message.fetch;
+				const response = await client.request(
+					new URL(f.remote),
+					f.method,
+					f.body,
+					f.headers,
+					null
+				);
+				const transfers =
+					response.body instanceof ReadableStream ||
+					response.body instanceof ArrayBuffer
+						? [response.body]
+						: [];
+				reply.postMessage({ type: "fetch", fetch: response }, transfers);
+			} else if (message.type === "websocket") {
+				const w = message.websocket;
+				const [send, close] = client.connect(
+					new URL(w.url),
+					w.protocols,
+					w.requestHeaders,
+					(protocol) =>
+						w.channel.postMessage({ type: "open", args: [protocol] }),
+					(body) =>
+						w.channel.postMessage(
+							{ type: "message", args: [body] },
+							body instanceof ArrayBuffer ? [body] : []
+						),
+					(code, reason) =>
+						w.channel.postMessage({ type: "close", args: [code, reason] }),
+					() =>
+						w.channel.postMessage({
+							type: "error",
+							args: ["Connection failed."],
+						})
+				);
+				w.channel.onmessage = ({ data: m }) => {
+					if (m.type === "data") send(m.data);
+					else if (m.type === "close") close(m.closeCode, m.closeReason);
+				};
+				reply.postMessage({ type: "websocket" });
+			} else if (message.type === "get")
+				reply.postMessage({ type: "get", name: "/libcurl/index.mjs" });
+		} catch (error) {
+			reply.postMessage({
+				type: "error",
+				error: new Error(
+					verified
+						? diagnostic(error, "request")
+						: "Transport initialization or proxy verification failed."
+				),
+			});
+		}
+	};
 	port.start();
 };
