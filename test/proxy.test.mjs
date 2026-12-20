@@ -53,7 +53,11 @@ function profile() {
 		ArrayBuffer,
 		Error,
 		Date: { now: () => now },
-		setTimeout,
+		setTimeout: (...args) => {
+			const timer = setTimeout(...args);
+			timer.unref();
+			return timer;
+		},
 		clearTimeout,
 		location: { protocol: "https:", host: "browser.test" },
 		setInterval: (fn) => {
@@ -70,6 +74,7 @@ function profile() {
 				if (m.spawn && m.attach) {
 					const engine = {
 						messages: [],
+						start() {},
 						postMessage(data) {
 							if (data.shutdown) {
 								this.terminated = true;
@@ -292,4 +297,49 @@ test("installed CurlTransport sends the same proxy to HTTPS and WebSocket connec
 	assert.equal(httpOptions.proxy, proxy);
 	assert.equal(socketOptions.proxy, proxy);
 	assert.equal(socketOptions.headers.Origin, "https://destination.test");
+});
+
+test("Connect acknowledges only verified transport; failures remain custom and block requests", () => {
+	const a = profile(),
+		p = a.port(),
+		responses = [];
+	a.send(p, { control: "join" });
+	const select = () =>
+		a.send(p, {
+			message: {
+				type: "set",
+				client: {
+					args: [
+						{
+							websocket: "wss://browser.test/wisp/",
+							proxy: "socks5h://fixture:secret@proxy.test:1080",
+						},
+					],
+				},
+			},
+			port: { postMessage: (m) => responses.push(m) },
+		});
+	select();
+	assert.equal(responses.length, 0);
+	assert.equal(p.messages.at(-1).connectionState, "connecting");
+	a.workers.at(-1).onmessage({ data: { state: "ready", ip: "203.0.113.8" } });
+	assert.equal(responses[0].type, "set");
+	assert.equal(p.messages.at(-1).exitIP, "203.0.113.8");
+	select();
+	a.workers.at(-1).onmessage({
+		data: { state: "failed", message: "Proxy authentication failed." },
+	});
+	assert.equal(responses.at(-1).type, "error");
+	assert.equal(p.messages.at(-1).mode, "custom");
+	assert.equal(p.messages.at(-1).connectionState, "failed");
+	assert.ok(a.workers.at(-1).terminated);
+});
+test("worker loading errors reject selection", () => {
+	const a = profile(),
+		p = a.port();
+	a.send(p, { control: "join" });
+	const generation = p.messages.at(-1).generation;
+	a.send(p, { control: "engine-error", generation });
+	assert.equal(p.messages.at(-1).connectionState, "failed");
+	assert.match(p.messages.at(-1).connectionError, /worker failed to load/);
 });

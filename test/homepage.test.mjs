@@ -27,11 +27,18 @@ test("homepage preserves IDs, dependencies and attribution", () => {
 		)
 	);
 });
-for (const [input, expected] of [
-	["hello world", "https://www.google.com/search?q=hello%20world"],
-	["https://www.wikipedia.org/", "https://www.wikipedia.org/"],
+for (const [input, expected, route, mode] of [
+	[
+		"hello world",
+		"https://www.google.com/search?q=hello%20world",
+		"",
+		"default",
+	],
+	["https://www.wikipedia.org/", "https://www.wikipedia.org/", "", "default"],
+	["", "https://www.chess.com/", "?app=chess", "custom"],
+	["", undefined, "?app=chess", "default"],
 ])
-	test("existing submit pipeline: " + input, async () => {
+	test("browser navigation: " + (route || input) + " via " + mode, async () => {
 		let submit,
 			registered = false,
 			transport,
@@ -48,11 +55,19 @@ for (const [input, expected] of [
 			"sj-search-engine": { value: "https://www.google.com/search?q=%s" },
 			"sj-error": {},
 			"sj-error-code": {},
+			"proxy-settings": { open: true },
+			"open-chess": { addEventListener() {} },
+			"browser-home": { addEventListener() {} },
 		};
 		const context = vm.createContext({
 			URL,
-			initProxySettings: () => ({ ready: Promise.resolve() }),
+			URLSearchParams,
+			initProxySettings: () => ({
+				ready: Promise.resolve(),
+				getState: () => ({ mode, connectionState: "ready" }),
+			}),
 			document: {
+				addEventListener() {},
 				getElementById: (id) => elements[id],
 				body: {
 					appendChild: (frame) => {
@@ -60,7 +75,7 @@ for (const [input, expected] of [
 					},
 				},
 			},
-			location: { protocol: "https:", host: "browser.test" },
+			location: { protocol: "https:", host: "browser.test", search: route },
 			registerSW: async () => {
 				registered = true;
 			},
@@ -94,13 +109,16 @@ for (const [input, expected] of [
 			context
 		);
 		let prevented = false;
-		await submit({
-			preventDefault() {
-				prevented = true;
-			},
-		});
-		assert.ok(prevented && registered);
+		if (route) await new Promise((resolve) => setTimeout(resolve, 0));
+		else
+			await submit({
+				preventDefault() {
+					prevented = true;
+				},
+			});
+		assert.ok((route || prevented) && registered);
 		assert.equal(destination, expected);
-		assert.equal(appended.id, "sj-frame");
+		assert.equal(appended?.id, expected ? "sj-frame" : undefined);
+		assert.equal(elements["proxy-settings"].open, !expected);
 		assert.equal(transport, undefined);
 	});

@@ -48,6 +48,20 @@ const fastify = Fastify({
 	},
 });
 
+// Worker/module upgrades must not reuse stale HTTP-cache responses.
+fastify.addHook("onSend", async (request, reply, payload) => {
+	const path = request.url.split("?")[0];
+	if (
+		path === "/" ||
+		/^\/(index\.(html|js|css)|proxy-[^/]+\.js|sw\.js|register-sw\.js|personal-curl\/index\.mjs)$/.test(
+			path
+		)
+	) {
+		reply.header("Cache-Control", "no-store");
+	}
+	return payload;
+});
+
 fastify.register(fastifyStatic, {
 	root: publicPath,
 	decorateReply: true,

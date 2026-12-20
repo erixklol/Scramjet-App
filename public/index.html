@@ -7,7 +7,7 @@
 			name="viewport"
 			content="width=device-width, initial-scale=1.0, shrink-to-fit=no"
 		/>
-		<meta name="theme-color" content="#100d19" />
+		<meta name="theme-color" content="#101010" />
 		<meta
 			name="description"
 			content="Gurt's Browser — your space to explore, powered by Scramjet."
@@ -32,10 +32,9 @@
 			>
 		</header>
 		<main class="browser-home">
-			<div class="orbit-mark" aria-hidden="true">✧</div>
-			<p class="eyebrow">PLAY · LEARN · EXPLORE</p>
+			<div class="orbit-mark" aria-hidden="true">◎</div>
 			<h1>Gurt's <span>Browser</span></h1>
-			<p class="intro">A little curiosity. A whole world to explore.</p>
+			<p class="intro">Search the web or enter a website address.</p>
 			<form id="sj-form" role="search">
 				<input
 					id="sj-search-engine"
@@ -60,16 +59,21 @@
 					Go <span aria-hidden="true">→</span>
 				</button>
 			</form>
-			<p id="search-help" class="search-help">
-				Your next discovery is one search away. Press Enter to go.
-			</p>
+			<p id="search-help" class="sr-only">Press Enter to open.</p>
 			<div class="error-region" aria-live="polite">
 				<p id="sj-error" role="alert"></p>
 				<pre id="sj-error-code"></pre>
 			</div>
+			<section class="chess-launch" aria-label="Chess.com">
+				<div>
+					<strong>Chess.com</strong>
+					<p>Open using your connected personal proxy.</p>
+				</div>
+				<button type="button" id="open-chess">Open Chess.com ↗</button>
+			</section>
 			<details class="proxy-settings" id="proxy-settings">
 				<summary>
-					Advanced <span aria-hidden="true">›</span> Proxy Settings
+					<span aria-hidden="true">⚙</span> Proxy Settings
 					<span id="proxy-mode">Default</span>
 				</summary>
 				<div class="proxy-panel">
@@ -155,10 +159,11 @@
 					</p>
 				</div>
 			</details>
-			<div class="workspace-note">
-				<span aria-hidden="true">✦</span> A familiar space. A fresh perspective.
-			</div>
 		</main>
+		<div id="browse-toolbar" aria-label="Browser controls">
+			<button type="button" id="browser-home">← Home</button>
+			<span>Gurt's Browser</span>
+		</div>
 		<footer class="site-footer">
 			<p>
 				Gurt's Browser — Powered by Scramjet, developed by Mercury Workshop.

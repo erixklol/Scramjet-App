@@ -3,6 +3,11 @@ let transport = null;
 let mode = "default";
 let generation = 0;
 let engineName;
+let connectionState = "connecting";
+let connectionError = "";
+let exitIP = "";
+let selectionReply;
+let initializationTimer;
 // SharedWorker scopes cannot construct dedicated Workers in Chromium.
 // Ask a connected homepage to create a disposable SharedWorker, then transfer its port.
 class TransportWorker {
@@ -16,6 +21,8 @@ class TransportWorker {
 	}
 	attach(port) {
 		this.port = port;
+		port.onmessage = ({ data }) => transportState(this, data);
+		port.start();
 		for (const [data, transfers] of this.queue)
 			port.postMessage(data, transfers);
 		this.queue = [];
@@ -38,10 +45,56 @@ function transfer(message) {
 		list.push(message.message.websocket.channel);
 	return list;
 }
+function transportState(worker, data) {
+	if (
+		!worker ||
+		worker !== transport ||
+		!["ready", "failed"].includes(data.state)
+	)
+		return;
+	clearTimeout(initializationTimer);
+	connectionState = data.state;
+	exitIP = data.state === "ready" ? data.ip : "";
+	connectionError = data.state === "failed" ? data.message : "";
+	if (data.state === "failed") {
+		worker.terminate();
+		for (const [port, cleanup] of pending) {
+			cleanup();
+			try {
+				port.postMessage({ type: "error", error: new Error(connectionError) });
+			} catch {}
+		}
+		pending.clear();
+	}
+	if (selectionReply) {
+		selectionReply.postMessage(
+			data.state === "ready"
+				? { type: "set" }
+				: { type: "error", error: new Error(connectionError) }
+		);
+		selectionReply = null;
+	}
+	publish();
+}
 function publish() {
-	for (const port of owners.keys()) port.postMessage({ mode, generation });
+	for (const port of owners.keys())
+		port.postMessage({
+			mode,
+			generation,
+			connectionState,
+			connectionError,
+			exitIP,
+		});
 }
 function destroy() {
+	clearTimeout(initializationTimer);
+	if (selectionReply) {
+		selectionReply.postMessage({
+			type: "error",
+			error: new Error("Connection changed."),
+		});
+		selectionReply = null;
+	}
 	transport?.terminate();
 	transport = null;
 	for (const [port, cleanup] of pending) {
@@ -59,6 +112,17 @@ function start(args, owner = owners.keys().next().value) {
 	destroy();
 	generation++;
 	transport = new TransportWorker();
+	connectionState = "connecting";
+	connectionError = "";
+	exitIP = "";
+	const candidate = transport;
+	initializationTimer = setTimeout(() => {
+		transportState(candidate, {
+			state: "failed",
+			message: "Transport initialization or proxy verification timed out.",
+		});
+		candidate.terminate();
+	}, 30000);
 	transport.postMessage({ configure: args });
 	mode = args.proxy ? "custom" : "default";
 	engineName =
@@ -84,6 +148,18 @@ function reset() {
 }
 self.onconnect = ({ ports: [port] }) => {
 	port.onmessage = ({ data }) => {
+		if (
+			data.control === "engine-error" &&
+			owners.has(port) &&
+			data.generation === generation
+		) {
+			transportState(transport, {
+				state: "failed",
+				message:
+					"Transport worker failed to load. Reload all Gurt’s Browser tabs.",
+			});
+			return;
+		}
 		if (data.engine) {
 			if (
 				owners.has(port) &&
@@ -104,7 +180,13 @@ self.onconnect = ({ ports: [port] }) => {
 			if (!transport) reset();
 			else if (!joined)
 				port.postMessage({ spawn: generation, engineName, attach: false });
-			port.postMessage({ mode, generation });
+			port.postMessage({
+				mode,
+				generation,
+				connectionState,
+				connectionError,
+				exitIP,
+			});
 			return;
 		}
 		if (data.control === "heartbeat") {
@@ -148,7 +230,7 @@ self.onconnect = ({ ports: [port] }) => {
 				websocket: expected,
 				...(args.proxy ? { proxy: args.proxy } : {}),
 			});
-			reply.postMessage({ type: "set" });
+			selectionReply = reply;
 			return;
 		}
 		if (!owners.size) {
@@ -159,6 +241,10 @@ self.onconnect = ({ ports: [port] }) => {
 			return;
 		}
 		if (!transport) reset();
+		if (connectionState === "failed") {
+			reply.postMessage({ type: "error", error: new Error(connectionError) });
+			return;
+		}
 		// A relay port lets us abort outstanding requests when the mode changes.
 		const channel = new MessageChannel();
 		const captured = generation;
