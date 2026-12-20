@@ -17,4 +17,4 @@ No service-worker, Wisp, WebSocket, transport, search engine or navigation JavaS
 
 ## December 2026 update
 
-The homepage uses grayscale tokens and a compact 42px browsing toolbar. The proxy panel is collapsed when a destination opens; clicking Proxy Settings opens a bounded panel. Chess.com launches the official destination using the verified Custom route. Live provider and destination compatibility remain to be checked after deployment.
+The homepage uses grayscale tokens and a compact 42px browsing toolbar. The proxy panel is collapsed when a destination opens; clicking Proxy Settings opens a bounded panel. Chess.com launches the official destination using the configured server-managed Chess-only route. Live provider and destination compatibility remain to be checked after deployment.

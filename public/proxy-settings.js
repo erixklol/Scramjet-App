@@ -1,7 +1,7 @@
 import { importProxy, manualProxy } from "./proxy-config.js";
 export function initProxySettings(connection) {
 	const $ = (id) => document.getElementById(id);
-	const control = new SharedWorker("/proxy-worker.js?v=2", "bare-mux-worker");
+	const control = new SharedWorker("/proxy-worker.js?v=3", "bare-mux-worker");
 	let resolveReady;
 	const ready = new Promise((resolve) => {
 		resolveReady = resolve;
@@ -69,7 +69,7 @@ export function initProxySettings(connection) {
 	control.port.onmessage = ({ data }) => {
 		if (data.spawn) {
 			engine?.port.close();
-			engine = new SharedWorker("/proxy-transport-worker.js?v=2", {
+			engine = new SharedWorker("/proxy-transport-worker.js?v=3", {
 				name: data.engineName,
 				type: "module",
 			});
@@ -88,7 +88,7 @@ export function initProxySettings(connection) {
 		mode = data.mode;
 		connectionState = data.connectionState;
 		$("proxy-mode").textContent =
-			(mode === "custom" ? "Custom" : "Default") +
+			(mode === "chess" ? "Chess" : mode === "custom" ? "Custom" : "Default") +
 			(data.connectionState === "ready"
 				? " — connected"
 				: data.connectionState === "failed"
@@ -96,7 +96,7 @@ export function initProxySettings(connection) {
 					: " — connecting");
 		if (generation !== data.generation) {
 			document.getElementById("sj-frame")?.remove();
-			$("proxy-choice").value = mode;
+			$("proxy-choice").value = mode === "chess" ? "default" : mode;
 			$("proxy-fields").disabled = mode !== "custom";
 			clear();
 		}
@@ -104,7 +104,9 @@ export function initProxySettings(connection) {
 			data.connectionState === "ready"
 				? data.exitIP
 					? "Connected. Verified exit IP: " + data.exitIP
-					: "Default transport ready. Test Connection to check its exit IP."
+					: mode === "chess"
+						? "Shared Chess proxy ready."
+						: "Default transport ready. Test Connection to check its exit IP."
 				: data.connectionState === "failed"
 					? data.connectionError
 					: "Initializing transport and verifying exit IP…"
@@ -193,7 +195,7 @@ export function initProxySettings(connection) {
 			const custom = $("proxy-choice").value === "custom";
 			const proxy = custom ? configuredProxy() : null;
 			stage = "connection";
-			testWorker = new SharedWorker("/proxy-transport-worker.js?v=2", {
+			testWorker = new SharedWorker("/proxy-transport-worker.js?v=3", {
 				name: "gurt-test-" + crypto.randomUUID(),
 				type: "module",
 			});
@@ -293,9 +295,44 @@ export function initProxySettings(connection) {
 			setBusy(false);
 		}
 	};
+	async function selectManagedChess() {
+		await ready;
+		if (mode === "chess" && connectionState === "ready") return true;
+		let timer;
+		try {
+			await Promise.race([
+				connection.setTransport("/chess-transport.js", [
+					{
+						managedChess: true,
+						websocket:
+							(location.protocol === "https:" ? "wss://" : "ws://") +
+							location.host +
+							"/wisp/",
+					},
+				]),
+				new Promise((_, reject) => {
+					timer = setTimeout(
+						() => reject(new Error("Chess connection timed out.")),
+						32000
+					);
+				}),
+			]);
+			// Selection and status are delivered over distinct MessagePorts.
+			for (let i = 0; i < 40; i++) {
+				if (mode === "chess" && connectionState === "ready") return true;
+				await new Promise((resolve) => setTimeout(resolve, 50));
+			}
+			return false;
+		} catch {
+			return false;
+		} finally {
+			clearTimeout(timer);
+		}
+	}
 	return {
 		ready,
 		control,
+		selectManagedChess,
 		getState: () => ({ mode, connectionState, generation }),
 	};
 }

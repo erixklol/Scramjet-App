@@ -1,0 +1,483 @@
+import http from "node:http";
+import https from "node:https";
+import tls from "node:tls";
+import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
+import { WebSocket, WebSocketServer } from "ws";
+
+export const CHESS_HOME = "https://www.chess.com/";
+const maxBody = 8 * 1024 * 1024;
+const maxUpload = 1024 * 1024;
+const domains = ["chess.com", "chesscomfiles.com"];
+const isChessSiteHost = (host) =>
+	host === "chess.com" || host.endsWith(".chess.com");
+const forbiddenHeaders =
+	/^(host|connection|content-length|transfer-encoding|upgrade|keep-alive|te|trailer|expect|accept-encoding|proxy-.*|sec-websocket-.*)$/i;
+
+export function chessTarget(value, websocket = false) {
+	try {
+		const url = new URL(value);
+		if (
+			url.protocol !== (websocket ? "wss:" : "https:") ||
+			url.username ||
+			url.password ||
+			url.port ||
+			url.hash
+		)
+			return null;
+		if (
+			!domains.some(
+				(domain) =>
+					url.hostname === domain || url.hostname.endsWith("." + domain)
+			)
+		)
+			return null;
+		return url;
+	} catch {
+		return null;
+	}
+}
+
+export function safeHeaders(input) {
+	const headers = Object.create(null);
+	for (const [name, value] of Object.entries(input || {})) {
+		if (
+			forbiddenHeaders.test(name) ||
+			!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(name)
+		)
+			continue;
+		const values = Array.isArray(value) ? value : [value];
+		if (
+			values.length > 30 ||
+			values.some(
+				(v) => typeof v !== "string" || /[\r\n\0]/.test(v) || v.length > 32768
+			)
+		)
+			continue;
+		headers[name.toLowerCase()] = values.join(", ");
+	}
+	return headers;
+}
+
+export function readProxyConfig(raw) {
+	if (!raw) return null;
+	try {
+		const url = new URL(raw.includes("://") ? raw : "http://" + raw);
+		if (
+			url.protocol !== "http:" ||
+			!url.hostname ||
+			!url.username ||
+			!url.password ||
+			url.pathname !== "/" ||
+			url.search ||
+			url.hash
+		)
+			return null;
+		return {
+			host: url.hostname,
+			port: Number(url.port || 80),
+			authorization:
+				"Basic " +
+				Buffer.from(
+					decodeURIComponent(url.username) +
+						":" +
+						decodeURIComponent(url.password)
+				).toString("base64"),
+		};
+	} catch {
+		return null;
+	}
+}
+
+export class ChessProxyAgent extends https.Agent {
+	constructor(proxy) {
+		super({
+			keepAlive: true,
+			maxSockets: 12,
+			maxTotalSockets: 16,
+			timeout: 30000,
+		});
+		this.proxy = proxy;
+	}
+	createConnection(options, callback) {
+		const target = chessTarget("https://" + options.host + "/");
+		if (!target || Number(options.port || 443) !== 443)
+			return callback(new Error("Destination blocked."));
+		const authority = target.hostname + ":443";
+		let completed = false;
+		const finish = (error, socket) => {
+			if (completed) {
+				socket?.destroy();
+				return;
+			}
+			completed = true;
+			callback(error, socket);
+		};
+		const tunnel = http.request({
+			hostname: this.proxy.host,
+			port: this.proxy.port,
+			method: "CONNECT",
+			path: authority,
+			agent: false,
+			headers: {
+				Host: authority,
+				"Proxy-Authorization": this.proxy.authorization,
+			},
+		});
+		tunnel.setTimeout(10000, () =>
+			tunnel.destroy(new Error("Proxy timed out."))
+		);
+		tunnel.once("error", () => finish(new Error("Proxy connection failed.")));
+		tunnel.once("connect", (response, socket, head) => {
+			if (response.statusCode !== 200) {
+				socket.destroy();
+				finish(new Error("Proxy rejected the connection."));
+				return;
+			}
+			if (head.length) socket.unshift(head);
+			const secured = tls.connect({
+				socket,
+				servername: target.hostname,
+				rejectUnauthorized: true,
+			});
+			secured.setTimeout(10000, () =>
+				secured.destroy(new Error("TLS timed out."))
+			);
+			secured.once("error", () => finish(new Error("Destination TLS failed.")));
+			secured.once("secureConnect", () => {
+				secured.setTimeout(0);
+				finish(null, secured);
+			});
+		});
+		tunnel.end();
+		return undefined;
+	}
+}
+
+export function createBudget(limit) {
+	let used = 0;
+	return {
+		get available() {
+			return used < limit;
+		},
+		get used() {
+			return used;
+		},
+		charge(bytes) {
+			if (!Number.isSafeInteger(bytes) || bytes < 0 || used + bytes > limit) {
+				used = limit;
+				return false;
+			}
+			used += bytes;
+			return true;
+		},
+	};
+}
+
+function navigation(headers) {
+	return (
+		headers["sec-fetch-mode"] === "navigate" ||
+		["document", "iframe"].includes(headers["sec-fetch-dest"])
+	);
+}
+function responseEnvelope(
+	status,
+	headers = {},
+	body = Buffer.alloc(0),
+	statusText = ""
+) {
+	return { status, statusText, headers, body: body.toString("base64") };
+}
+const redirectHome = () => responseEnvelope(302, { location: [CHESS_HOME] });
+const denied = () =>
+	responseEnvelope(
+		403,
+		{ "content-type": ["text/plain"] },
+		Buffer.from("Chess-only mode: destination blocked.")
+	);
+const unavailable = (status, message) =>
+	responseEnvelope(
+		status,
+		{ "content-type": ["text/plain; charset=utf-8"] },
+		Buffer.from(message)
+	);
+
+function upstreamFetch(agent, url, method, headers, body, budget) {
+	return new Promise((resolve, reject) => {
+		const request = https.request(
+			url,
+			{
+				method,
+				agent,
+				headers: {
+					...headers,
+					"accept-encoding": "identity",
+					...(body.length ? { "content-length": body.length } : {}),
+				},
+			},
+			(response) => {
+				const parts = [];
+				let length = 0;
+				response.on("data", (chunk) => {
+					if (
+						!budget.charge(chunk.length) ||
+						(length += chunk.length) > maxBody
+					) {
+						response.destroy(new Error("Chess bandwidth limit."));
+						return;
+					}
+					parts.push(chunk);
+				});
+				response.once("error", reject);
+				response.once("end", () => {
+					try {
+						let data = Buffer.concat(parts);
+						const raw = Object.create(null);
+						for (let i = 0; i < response.rawHeaders.length; i += 2) {
+							const name = response.rawHeaders[i].toLowerCase();
+							if (!forbiddenHeaders.test(name) && name !== "content-encoding")
+								(raw[name] ||= []).push(response.rawHeaders[i + 1]);
+						}
+						const encoding = response.headers["content-encoding"];
+						const options = { maxOutputLength: maxBody };
+						if (data.length && encoding === "gzip")
+							data = gunzipSync(data, options);
+						else if (data.length && encoding === "deflate")
+							data = inflateSync(data, options);
+						else if (data.length && encoding === "br")
+							data = brotliDecompressSync(data, options);
+						else if (data.length && encoding && encoding !== "identity")
+							throw new Error("Unsupported encoding.");
+						if (
+							response.statusCode >= 300 &&
+							response.statusCode < 400 &&
+							raw.location
+						) {
+							const destination = new URL(raw.location[0], url);
+							destination.hash = "";
+							if (!chessTarget(destination.href)) {
+								resolve(navigation(headers) ? redirectHome() : denied());
+								return;
+							}
+						}
+						resolve(
+							responseEnvelope(
+								response.statusCode,
+								raw,
+								data,
+								response.statusMessage
+							)
+						);
+					} catch {
+						reject(new Error("Chess response failed."));
+					}
+				});
+			}
+		);
+		request.setTimeout(20000, () =>
+			request.destroy(new Error("Chess request timed out."))
+		);
+		request.once("error", reject);
+		request.end(body);
+	});
+}
+
+function sameOrigin(request) {
+	if (!request.headers.origin) return false;
+	try {
+		const origin = new URL(request.headers.origin);
+		return (
+			origin.host === request.headers.host &&
+			["https:", "http:"].includes(origin.protocol)
+		);
+	} catch {
+		return false;
+	}
+}
+
+export function createChessGateway({
+	proxyUrl = process.env.CHESS_PROXY_URL,
+	enabled = process.env.CHESS_PROXY_ENABLED === "true",
+	limit = Number(process.env.CHESS_PROXY_MAX_BYTES || 20000000),
+	fetchUpstream = upstreamFetch,
+	agentFactory = (proxy) => new ChessProxyAgent(proxy),
+} = {}) {
+	const proxy = enabled ? readProxyConfig(proxyUrl) : null;
+	const budget = createBudget(
+		Number.isSafeInteger(limit) && limit > 0
+			? Math.min(limit, 80000000)
+			: 20000000
+	);
+	const agent = proxy ? agentFactory(proxy) : null;
+	const sockets = new WebSocketServer({
+		noServer: true,
+		maxPayload: maxUpload,
+	});
+	let active = 0,
+		activeSockets = 0;
+	const available = () => !!agent && budget.available;
+	async function relay(payload) {
+		const headers = safeHeaders(payload?.headers);
+		const url = chessTarget(payload?.url);
+		if (!url || (navigation(headers) && !isChessSiteHost(url.hostname)))
+			return navigation(headers) ? redirectHome() : denied();
+		if (!available())
+			return unavailable(
+				503,
+				"Shared Chess proxy is disabled or its test bandwidth limit was reached."
+			);
+		const method = String(payload?.method || "GET").toUpperCase();
+		if (
+			!["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].includes(
+				method
+			)
+		)
+			return denied();
+		if (active >= 12)
+			return unavailable(429, "Chess connection busy. Try again shortly.");
+		if (
+			typeof payload?.body !== "string" ||
+			payload.body.length > Math.ceil((maxUpload * 4) / 3) + 4 ||
+			!/^[A-Za-z0-9+/]*={0,2}$/.test(payload.body)
+		)
+			return responseEnvelope(413);
+		const body = Buffer.from(payload.body, "base64");
+		if (
+			body.length > maxUpload ||
+			(["GET", "HEAD"].includes(method) && body.length)
+		)
+			return responseEnvelope(413);
+		if (!budget.charge(body.length + 2048))
+			return unavailable(503, "Shared Chess proxy bandwidth limit reached.");
+		active++;
+		try {
+			return await fetchUpstream(agent, url, method, headers, body, budget);
+		} catch {
+			return unavailable(
+				502,
+				"The residential Chess connection failed. Contact the site owner."
+			);
+		} finally {
+			active--;
+		}
+	}
+	function register(fastify) {
+		fastify.get("/chess/status", (_request, reply) =>
+			reply
+				.header("Cache-Control", "no-store")
+				.send({ enabled: !!agent, available: available() })
+		);
+		fastify.post(
+			"/chess/relay",
+			{ bodyLimit: 2 * 1024 * 1024 },
+			async (request, reply) => {
+				if (!sameOrigin(request.raw))
+					return reply.code(403).send({ error: "Forbidden" });
+				return reply
+					.header("Cache-Control", "no-store")
+					.send(await relay(request.body));
+			}
+		);
+	}
+	function upgrade(request, socket, head) {
+		if (!sameOrigin(request) || !available() || activeSockets >= 6) {
+			socket.destroy();
+			return;
+		}
+		sockets.handleUpgrade(request, socket, head, (client) => {
+			activeSockets++;
+			let upstream;
+			let started = false;
+			const timer = setTimeout(
+				() => client.close(1008, "Connection request timed out"),
+				5000
+			);
+			const close = () => {
+				clearTimeout(timer);
+				upstream?.terminate();
+			};
+			client.once("close", () => {
+				activeSockets--;
+				close();
+			});
+			client.on("error", close);
+			client.on("message", (data, binary) => {
+				if (!started) {
+					started = true;
+					clearTimeout(timer);
+					try {
+						if (binary || data.length > 65536) throw new Error();
+						const {
+							url: target,
+							protocols,
+							headers,
+						} = JSON.parse(data.toString());
+						const url = chessTarget(target, true);
+						if (
+							!url ||
+							!Array.isArray(protocols) ||
+							protocols.length > 8 ||
+							!protocols.every(
+								(p) => typeof p === "string" && p.length < 128
+							) ||
+							!budget.charge(4096)
+						)
+							throw new Error();
+						upstream = new WebSocket(url, protocols, {
+							agent,
+							headers: safeHeaders(headers),
+							followRedirects: false,
+							handshakeTimeout: 15000,
+							maxPayload: maxUpload,
+							perMessageDeflate: false,
+						});
+						upstream.once("open", () => {
+							if (client.readyState === WebSocket.OPEN)
+								client.send(
+									JSON.stringify({ type: "open", protocol: upstream.protocol })
+								);
+						});
+						upstream.on("message", (message, isBinary) => {
+							if (
+								!budget.charge(message.length + 64) ||
+								client.bufferedAmount > maxBody
+							) {
+								client.close(1008, "Chess bandwidth limit");
+								close();
+								return;
+							}
+							if (client.readyState === WebSocket.OPEN)
+								client.send(
+									isBinary
+										? message
+										: JSON.stringify({
+												type: "message",
+												text: message.toString(),
+											}),
+									{ binary: isBinary }
+								);
+						});
+						upstream.once("error", () =>
+							client.close(1011, "Chess connection failed")
+						);
+						upstream.once("close", () => client.close(1000));
+					} catch {
+						client.close(1008, "Chess destination blocked");
+					}
+					return;
+				}
+				if (
+					!upstream ||
+					upstream.readyState !== WebSocket.OPEN ||
+					upstream.bufferedAmount > maxBody ||
+					!budget.charge(data.length + 64)
+				) {
+					client.close(1008, "Chess connection unavailable");
+					close();
+					return;
+				}
+				upstream.send(data, { binary });
+			});
+		});
+	}
+	return { register, upgrade, relay, budget, available };
+}

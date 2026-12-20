@@ -1,4 +1,5 @@
 import CurlTransport from "/personal-curl/index.mjs";
+import ChessTransport from "/chess-transport.js";
 /* BareMux wire-compatible transport host. No dynamic function evaluation or transport logging. */
 let client;
 let initialization;
@@ -30,6 +31,13 @@ function diagnostic(error, phase) {
 async function initialize(options, owner) {
 	let phase = "initialize";
 	try {
+		if (options.managedChess) {
+			client = new ChessTransport();
+			await client.init();
+			verified = true;
+			owner.postMessage({ state: "ready", ip: "" });
+			return;
+		}
 		client = new CurlTransport(options);
 		await client.init();
 		// The normal default route should not depend on a third-party IP-check service.
@@ -54,7 +62,9 @@ async function initialize(options, owner) {
 		verified = true;
 		owner.postMessage({ state: "ready", ip: body.ip });
 	} catch (error) {
-		const message = diagnostic(error, phase);
+		const message = options.managedChess
+			? "Shared Chess proxy is unavailable. Contact the site owner."
+			: diagnostic(error, phase);
 		owner.postMessage({ state: "failed", message });
 		throw new Error(message);
 	}

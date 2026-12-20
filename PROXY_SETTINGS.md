@@ -42,7 +42,7 @@ Run `node --test test/*.test.mjs`, `npm run lint`, and the formatter check on th
 
 ## December changes and deployment check
 
-The browser now uses a neutral grayscale theme and a 42px toolbar while viewing a destination. Proxy Settings is collapsed by default on navigation and expands only when clicked. Home closes the current frame. The fixed Chess.com shortcut on the homepage and `?app=chess` launch only if a Custom connection is verified; otherwise they prompt for settings. The shortcut does not certify the proxy as residential or guarantee that Chess.com allows the connection.
+The browser now uses a neutral grayscale theme and a 42px toolbar while viewing a destination. Proxy Settings is collapsed by default on navigation and expands only when clicked. Home closes the current frame. The fixed Chess.com shortcut now selects the experimental server-managed Chess-only connection. It is separate from Custom connection setup; see [CHESS_MODE.md](CHESS_MODE.md) for secret configuration and testing.
 
 Custom verification checks the observed exit IP before acknowledging Connect. The Default route initializes without depending on the third-party IP check; Test Connection still checks its exit IP. Authentication, DNS, TLS and timeout errors are sanitized. Worker upgrades use new script URLs and no-store headers for app scripts; close older open browser tabs and reload after deployment.
 
