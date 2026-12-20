@@ -1,0 +1,233 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import http from "node:http";
+import https from "node:https";
+import Fastify from "fastify";
+import { WebSocket } from "ws";
+import {
+	ChessProxyAgent,
+	chessTarget,
+	createChessGateway,
+	readProxyConfig,
+	safeHeaders,
+	CHESS_HOME,
+} from "../src/chess-gateway.js";
+
+test("strict destination validation handles host lookalikes, ports and protocols", () => {
+	for (const url of [
+		"https://chess.com/",
+		"https://www.chess.com/play",
+		"https://images.chesscomfiles.com/a",
+	])
+		assert.ok(chessTarget(url));
+	for (const url of [
+		"http://chess.com",
+		"https://chess.com.evil.test/",
+		"https://notchess.com",
+		"https://chess.com@evil.test",
+		"https://x:y@chess.com",
+		"https://chess.com:444",
+		"https://127.0.0.1/",
+		"file:///etc/passwd",
+		"https://chess.com./",
+		"https://evil.test/#chess.com",
+	])
+		assert.equal(chessTarget(url), null, url);
+	assert.ok(chessTarget("wss://www.chess.com/socket", true));
+	assert.equal(chessTarget("wss://evil.test/chess.com", true), null);
+});
+
+test("credentials are server configuration and spoofed hop headers are dropped", () => {
+	const proxy = readProxyConfig("test-user:test-pass@proxy.test:8080");
+	assert.equal(proxy.host, "proxy.test");
+	assert.equal(
+		proxy.authorization,
+		"Basic " + Buffer.from("test-user:test-pass").toString("base64")
+	);
+	assert.equal(readProxyConfig("https://proxy.test/"), null);
+	assert.deepEqual(
+		{
+			...safeHeaders({
+				Host: "evil.test",
+				"Proxy-Authorization": "wrong",
+				"Content-Length": "999",
+				Upgrade: "websocket",
+				Cookie: "session=mock",
+				Origin: CHESS_HOME,
+				"x-inject": "invalid\r\nvalue",
+			}),
+		},
+		{ cookie: "session=mock", origin: CHESS_HOME }
+	);
+});
+
+test("managed route is disabled by default and never forwards non-Chess requests", async () => {
+	let calls = 0;
+	const gateway = createChessGateway({
+		enabled: false,
+		proxyUrl: "test:test@proxy.test:8080",
+		fetchUpstream: () => {
+			calls++;
+		},
+	});
+	assert.equal(
+		(await gateway.relay({ url: CHESS_HOME, body: "" })).status,
+		503
+	);
+	assert.equal(calls, 0);
+});
+
+test("blocked navigation redirects; blocked subresources do not touch proxy; usage cap stops more requests", async () => {
+	let calls = 0;
+	const gateway = createChessGateway({
+		enabled: true,
+		proxyUrl: "test:test@proxy.test:8080",
+		limit: 4096,
+		agentFactory: () => ({}),
+		fetchUpstream: async (_agent, url, _method, headers) => {
+			calls++;
+			assert.equal(url.hostname, "www.chess.com");
+			assert.equal(headers.host, undefined);
+			return { status: 200 };
+		},
+	});
+	assert.equal(
+		(
+			await gateway.relay({
+				url: "https://example.org/",
+				headers: { "Sec-Fetch-Mode": "navigate" },
+				body: "",
+			})
+		).headers.location[0],
+		CHESS_HOME
+	);
+	assert.equal(
+		(await gateway.relay({ url: "https://example.org/image.png", body: "" }))
+			.status,
+		403
+	);
+	assert.equal(
+		(
+			await gateway.relay({
+				url: "https://images.chesscomfiles.com/",
+				headers: { "Sec-Fetch-Dest": "document" },
+				body: "",
+			})
+		).status,
+		302
+	);
+	assert.equal(calls, 0);
+	assert.equal(
+		(
+			await gateway.relay({
+				url: CHESS_HOME,
+				headers: { Host: "evil.test" },
+				body: "",
+			})
+		).status,
+		200
+	);
+	assert.equal(
+		(await gateway.relay({ url: CHESS_HOME, body: "" })).status,
+		200
+	);
+	assert.equal(
+		(await gateway.relay({ url: CHESS_HOME, body: "" })).status,
+		503
+	);
+	assert.equal(calls, 2);
+});
+
+test("cross-origin callers blocked, status contains no credentials", async () => {
+	const gateway = createChessGateway({
+		enabled: true,
+		proxyUrl: "test:test@proxy.test:8080",
+		agentFactory: () => ({}),
+	});
+	const app = Fastify();
+	gateway.register(app);
+	const status = await app.inject("/chess/status");
+	assert.deepEqual(status.json(), { enabled: true, available: true });
+	const forbidden = await app.inject({
+		method: "POST",
+		url: "/chess/relay",
+		headers: { host: "browser.test", origin: "https://evil.test" },
+		payload: { url: CHESS_HOME, body: "" },
+	});
+	assert.equal(forbidden.statusCode, 403);
+	await app.close();
+});
+
+test("actual CONNECT agent sends only the chosen approved hostname and authenticated proxy header", async () => {
+	let captured;
+	const server = http.createServer();
+	server.on("connect", (req, socket) => {
+		captured = { url: req.url, auth: req.headers["proxy-authorization"] };
+		socket.end("HTTP/1.1 407 Proxy Authentication Required\r\n\r\n");
+	});
+	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const agent = new ChessProxyAgent({
+		host: "127.0.0.1",
+		port: server.address().port,
+		authorization: "Basic fixture",
+	});
+	try {
+		await assert.rejects(
+			new Promise((resolve, reject) =>
+				https.get(CHESS_HOME, { agent }, resolve).on("error", reject)
+			),
+			/Proxy rejected/
+		);
+		assert.deepEqual(captured, {
+			url: "www.chess.com:443",
+			auth: "Basic fixture",
+		});
+		captured = undefined;
+		await assert.rejects(
+			new Promise((resolve, reject) =>
+				https.get("https://evil.test", { agent }, resolve).on("error", reject)
+			),
+			/blocked/
+		);
+		assert.equal(captured, undefined);
+	} finally {
+		agent.destroy();
+		await new Promise((resolve) => server.close(resolve));
+	}
+});
+
+test("WebSocket gateway rejects an offsite target before dialing the proxy", async () => {
+	const gateway = createChessGateway({
+		enabled: true,
+		proxyUrl: "test:test@proxy.test:8080",
+		agentFactory: () => ({}),
+	});
+	const server = http.createServer();
+	server.on("upgrade", (req, socket, head) =>
+		gateway.upgrade(req, socket, head)
+	);
+	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const host = "127.0.0.1:" + server.address().port;
+	try {
+		const socket = new WebSocket("ws://" + host + "/chess/socket", {
+			origin: "http://" + host,
+		});
+		const code = await new Promise((resolve, reject) => {
+			socket.on("open", () =>
+				socket.send(
+					JSON.stringify({
+						url: "wss://evil.test/socket",
+						protocols: [],
+						headers: {},
+					})
+				)
+			);
+			socket.on("close", resolve);
+			socket.on("error", reject);
+		});
+		assert.equal(code, 1008);
+		assert.equal(gateway.budget.used, 0);
+	} finally {
+		await new Promise((resolve) => server.close(resolve));
+	}
+});

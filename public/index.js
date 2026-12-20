@@ -32,14 +32,19 @@ const scramjet = new ScramjetController({
 
 scramjet.init();
 
-const connection = new BareMux.BareMuxConnection("/proxy-worker.js?v=2");
+const connection = new BareMux.BareMuxConnection("/proxy-worker.js?v=3");
 
 const settings = initProxySettings(connection);
 
 const proxyPanel = document.getElementById("proxy-settings");
 const chessUrl = "https://www.chess.com/";
+const chessMode = new URLSearchParams(location.search).get("app") === "chess";
+if (chessMode) {
+	document.body.dataset.chess = "true";
+	document.getElementById("browser-home").textContent = "Chess home";
+}
 
-async function navigate(url, requireCustom = false) {
+async function navigate(url, requireManagedChess = false) {
 	error.textContent = "";
 	errorCode.textContent = "";
 	try {
@@ -51,13 +56,20 @@ async function navigate(url, requireCustom = false) {
 	}
 
 	await settings.ready;
+	if (requireManagedChess && !(await settings.selectManagedChess())) {
+		error.textContent =
+			"The shared Chess connection is unavailable. Try again later or contact the site owner.";
+		return;
+	}
 	const state = settings.getState();
 	if (
-		requireCustom &&
-		(state.mode !== "custom" || state.connectionState !== "ready")
-	) {
+		requireManagedChess &&
+		(state.mode !== "chess" || state.connectionState !== "ready")
+	)
+		return;
+	if (!requireManagedChess && state.mode === "chess") {
 		error.textContent =
-			"Connect your personal proxy first, then open Chess.com.";
+			"Chess-only mode is active in this browser profile. Select Default or your personal proxy in Proxy Settings to browse other sites.";
 		proxyPanel.open = true;
 		return;
 	}
@@ -78,13 +90,19 @@ async function navigate(url, requireCustom = false) {
 
 form.addEventListener("submit", async (event) => {
 	event.preventDefault();
+	if (chessMode) return navigate(chessUrl, true);
 	await navigate(search(address.value, searchEngine.value));
 });
 
-document
-	.getElementById("open-chess")
-	.addEventListener("click", () => navigate(chessUrl, true));
+document.getElementById("open-chess").addEventListener("click", () => {
+	if (chessMode) void navigate(chessUrl, true);
+	else location.assign("/?app=chess");
+});
 document.getElementById("browser-home").addEventListener("click", () => {
+	if (chessMode) {
+		void navigate(chessUrl, true);
+		return;
+	}
 	document.getElementById("sj-frame")?.remove();
 	proxyPanel.open = false;
 	address.focus();
@@ -94,6 +112,6 @@ document.addEventListener("keydown", (event) => {
 });
 
 // Only a fixed, allowlisted shortcut may arrive from the main Gurt's Games site.
-if (new URLSearchParams(location.search).get("app") === "chess") {
+if (chessMode) {
 	void navigate(chessUrl, true);
 }

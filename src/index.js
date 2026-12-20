@@ -5,12 +5,14 @@ import { hostname } from "node:os";
 import { server as wisp, logging } from "@mercuryworkshop/wisp-js/server";
 import Fastify from "fastify";
 import fastifyStatic from "@fastify/static";
+import { createChessGateway } from "./chess-gateway.js";
 
 import { scramjetPath } from "@mercuryworkshop/scramjet/path";
 import { libcurlPath } from "@mercuryworkshop/libcurl-transport";
 import { baremuxPath } from "@mercuryworkshop/bare-mux/node";
 
 const publicPath = fileURLToPath(new URL("../public/", import.meta.url));
+const chessGateway = createChessGateway();
 // libcurl-transport 1.5.2 passes proxy to HTTPSession but omits it from WebSockets.
 // Apply a narrow, fail-closed compatibility patch, preserving the upstream source/license.
 const curlSource = readFileSync(libcurlPath + "/index.mjs", "utf8");
@@ -42,7 +44,9 @@ const fastify = Fastify({
 				handler(req, res);
 			})
 			.on("upgrade", (req, socket, head) => {
-				if (req.url.endsWith("/wisp/")) wisp.routeRequest(req, socket, head);
+				if (req.url === "/chess/socket")
+					chessGateway.upgrade(req, socket, head);
+				else if (req.url === "/wisp/") wisp.routeRequest(req, socket, head);
 				else socket.end();
 			});
 	},
@@ -53,7 +57,7 @@ fastify.addHook("onSend", async (request, reply, payload) => {
 	const path = request.url.split("?")[0];
 	if (
 		path === "/" ||
-		/^\/(index\.(html|js|css)|proxy-[^/]+\.js|sw\.js|register-sw\.js|personal-curl\/index\.mjs)$/.test(
+		/^\/(index\.(html|js|css)|proxy-[^/]+\.js|chess-transport\.js|sw\.js|register-sw\.js|personal-curl\/index\.mjs)$/.test(
 			path
 		)
 	) {
@@ -61,6 +65,8 @@ fastify.addHook("onSend", async (request, reply, payload) => {
 	}
 	return payload;
 });
+
+chessGateway.register(fastify);
 
 fastify.register(fastifyStatic, {
 	root: publicPath,

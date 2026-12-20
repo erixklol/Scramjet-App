@@ -35,7 +35,8 @@ for (const [input, expected, route, mode] of [
 		"default",
 	],
 	["https://www.wikipedia.org/", "https://www.wikipedia.org/", "", "default"],
-	["", "https://www.chess.com/", "?app=chess", "custom"],
+	["", "https://www.chess.com/", "?app=chess", "chess"],
+	["", undefined, "?app=chess", "custom"],
 	["", undefined, "?app=chess", "default"],
 ])
 	test("browser navigation: " + (route || input) + " via " + mode, async () => {
@@ -64,12 +65,14 @@ for (const [input, expected, route, mode] of [
 			URLSearchParams,
 			initProxySettings: () => ({
 				ready: Promise.resolve(),
+				selectManagedChess: async () => mode === "chess",
 				getState: () => ({ mode, connectionState: "ready" }),
 			}),
 			document: {
 				addEventListener() {},
 				getElementById: (id) => elements[id],
 				body: {
+					dataset: {},
 					appendChild: (frame) => {
 						appended = frame;
 					},

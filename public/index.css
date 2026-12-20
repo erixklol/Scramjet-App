@@ -543,6 +543,27 @@ body:has(#sj-frame) .proxy-panel {
 	color: var(--muted);
 	font-size: 12px;
 }
+body[data-chess="true"] .site-header,
+body[data-chess="true"] .skip-link,
+body[data-chess="true"] .site-footer,
+body[data-chess="true"] .orbit-mark,
+body[data-chess="true"] .browser-home h1,
+body[data-chess="true"] .intro,
+body[data-chess="true"] #sj-form,
+body[data-chess="true"] .proxy-settings {
+	display: none;
+}
+body[data-chess="true"] .browser-home {
+	flex: 0;
+	width: min(100%, 560px);
+	padding: 24px;
+}
+body[data-chess="true"] .chess-launch {
+	margin-top: 0;
+}
+body[data-chess="true"]:has(#sj-frame) .browser-home {
+	display: none;
+}
 @media (max-width: 520px) {
 	#browse-toolbar > span {
 		display: none;

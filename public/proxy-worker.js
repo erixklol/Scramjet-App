@@ -124,7 +124,7 @@ function start(args, owner = owners.keys().next().value) {
 		candidate.terminate();
 	}, 30000);
 	transport.postMessage({ configure: args });
-	mode = args.proxy ? "custom" : "default";
+	mode = args.managedChess ? "chess" : args.proxy ? "custom" : "default";
 	engineName =
 		"gurt-transport-" + Date.now() + "-" + Math.random().toString(36).slice(2);
 	// Every homepage owns a handle, so closing the creator tab cannot kill a shared session.
@@ -218,6 +218,7 @@ self.onconnect = ({ ports: [port] }) => {
 			if (
 				!owners.size ||
 				args?.websocket !== expected ||
+				(args.managedChess && (args.managedChess !== true || args.proxy)) ||
 				(args.proxy && !/^(http|socks5h|socks4a):\/\//.test(args.proxy))
 			) {
 				reply.postMessage({
@@ -228,6 +229,7 @@ self.onconnect = ({ ports: [port] }) => {
 			}
 			start({
 				websocket: expected,
+				...(args.managedChess ? { managedChess: true } : {}),
 				...(args.proxy ? { proxy: args.proxy } : {}),
 			});
 			selectionReply = reply;
@@ -293,5 +295,5 @@ setInterval(() => {
 	const now = Date.now();
 	for (const [port, last] of owners)
 		if (now - last > 120000) owners.delete(port);
-	if (!owners.size && mode === "custom") reset();
+	if (!owners.size && mode !== "default") reset();
 }, 15000);

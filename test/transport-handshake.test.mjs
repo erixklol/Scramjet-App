@@ -39,7 +39,7 @@ for (const failure of [null, "init", "auth", "host", "protocol"])
 		});
 		vm.runInContext(
 			readFileSync("public/proxy-transport-worker.js", "utf8").replace(
-				/^import.*\n/,
+				/^import.*\n/gm,
 				""
 			),
 			context
