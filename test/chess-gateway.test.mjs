@@ -18,6 +18,8 @@ test("strict destination validation handles host lookalikes, ports and protocols
 		"https://chess.com/",
 		"https://www.chess.com/play",
 		"https://images.chesscomfiles.com/a",
+		"https://challenges.cloudflare.com/turnstile/v0/api.js",
+		"https://challenges.cloudflare.com/cdn-cgi/challenge-platform/fixture",
 	])
 		assert.ok(chessTarget(url));
 	for (const url of [
@@ -31,10 +33,80 @@ test("strict destination validation handles host lookalikes, ports and protocols
 		"file:///etc/passwd",
 		"https://chess.com./",
 		"https://evil.test/#chess.com",
+		"https://challenges.cloudflare.com/",
+		"https://challenges.cloudflare.com/turnstile/v0/siteverify",
+		"https://challenges.cloudflare.com.evil.test/turnstile/v0/api.js",
+		"https://challenges.cloudflare.com/cdn-cgi/challenge-platform/%2f..%2fother",
+		"https://other.cloudflare.com/turnstile/v0/api.js",
 	])
 		assert.equal(chessTarget(url), null, url);
 	assert.ok(chessTarget("wss://www.chess.com/socket", true));
 	assert.equal(chessTarget("wss://evil.test/chess.com", true), null);
+	assert.equal(
+		chessTarget(
+			"wss://challenges.cloudflare.com/cdn-cgi/challenge-platform/fixture",
+			true
+		),
+		null
+	);
+});
+
+test("only genuine HTTPS challenge resources are permitted, not top-level navigation or verification API calls", async () => {
+	const calls = [];
+	const gateway = createChessGateway({
+		enabled: true,
+		proxyUrl: "test:test@proxy.test:8080",
+		agentFactory: () => ({}),
+		fetchUpstream: async (_agent, url, method) => {
+			calls.push([url.pathname, method]);
+			return { status: 200 };
+		},
+	});
+	const script = "https://challenges.cloudflare.com/turnstile/v0/api.js";
+	const frame =
+		"https://challenges.cloudflare.com/cdn-cgi/challenge-platform/fixture";
+	const request = (url, method = "GET", headers = {}) =>
+		gateway.relay({ url, method, headers, body: "" });
+	assert.equal(
+		(await request(script, "GET", { "Sec-Fetch-Dest": "script" })).status,
+		200
+	);
+	assert.equal(
+		(
+			await request(frame, "GET", {
+				"Sec-Fetch-Mode": "navigate",
+				"Sec-Fetch-Dest": "iframe",
+			})
+		).status,
+		200
+	);
+	assert.equal((await request(frame, "POST")).status, 200);
+	assert.equal(
+		(
+			await request(frame, "GET", {
+				"Sec-Fetch-Mode": "navigate",
+				"Sec-Fetch-Dest": "document",
+			})
+		).headers.location[0],
+		CHESS_HOME
+	);
+	assert.equal((await request(script, "POST")).status, 403);
+	assert.equal((await request(frame, "DELETE")).status, 403);
+	assert.equal(
+		(
+			await request(
+				"https://challenges.cloudflare.com/turnstile/v0/siteverify",
+				"POST"
+			)
+		).status,
+		403
+	);
+	assert.equal(
+		(await request("https://example.org/cdn-cgi/challenge-platform/fixture"))
+			.status,
+		403
+	);
+	assert.equal(calls.length, 3);
 });
 
 test("credentials are server configuration and spoofed hop headers are dropped", () => {
