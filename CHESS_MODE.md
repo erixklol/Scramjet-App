@@ -24,3 +24,5 @@ The managed API is an application-layer HTTPS/WebSocket relay, not a raw residen
 4. Turn `CHESS_PROXY_ENABLED` off immediately after testing if the proxy is not intended for public use. Rotate the test credential before public operation.
 
 Current automated tests use mock credentials, a local rejecting HTTP CONNECT proxy, request/header fixtures, and blocked WebSocket destinations. They do not establish that a specific provider, Northflank, Chess.com's login/live-game services, or cross-origin embedding work in production.
+
+Service logs report fixed categories for policy rejections, connection failures, relay errors and capacity limits (at most once per category per minute per process). They do not contain destinations, credentials, headers or request bodies. A relay error is not proof of a particular upstream security decision. These diagnostics do not change the allowlist, proxy configuration or bandwidth budget.
