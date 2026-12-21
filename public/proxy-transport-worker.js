@@ -37,7 +37,7 @@ async function initialize(options, owner) {
 	let phase = "initialize";
 	try {
 		if (options.managedChess) {
-			client = new ChessTransport();
+			client = new ChessTransport(options.chessKey);
 			await client.init();
 			verified = true;
 			owner.postMessage({ state: "ready", ip: "" });

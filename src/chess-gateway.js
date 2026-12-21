@@ -3,6 +3,11 @@ import https from "node:https";
 import tls from "node:tls";
 import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
 import { WebSocket, WebSocketServer } from "ws";
+import {
+	bearerKey,
+	createChessAccess,
+	CHESS_HOURLY_BYTES,
+} from "./chess-access.js";
 
 export const CHESS_HOME = "https://www.chess.com/";
 const maxBody = 8 * 1024 * 1024;
@@ -377,6 +382,7 @@ export function createChessGateway({
 	fetchUpstream = upstreamFetch,
 	agentFactory = (proxy) => new ChessProxyAgent(proxy),
 	diagnosticLog = console.info,
+	access = createChessAccess(),
 } = {}) {
 	const proxy = enabled ? readProxyConfig(proxyUrl) : null;
 	const budget = createBudget(
@@ -400,7 +406,29 @@ export function createChessGateway({
 		lastLog.set(category, now);
 		diagnosticLog(`[chess-gateway] ${category}`);
 	}
-	async function relay(payload) {
+	function combined(quota) {
+		if (!quota) return budget; // internal test fixture calls only
+		let refused = false;
+		return {
+			get available() {
+				return !refused && quota.available && budget.available;
+			},
+			get quotaExceeded() {
+				return refused || !quota.available;
+			},
+			charge(bytes) {
+				if (!budget.available || !quota.charge(bytes)) {
+					refused = true;
+					return false;
+				}
+				return budget.charge(bytes);
+			},
+		};
+	}
+	const quotaLimit = () =>
+		unavailable(429, "Hourly Chess access allowance reached or expired.");
+	async function relay(payload, quota) {
+		const requestBudget = combined(quota);
 		const headers = safeHeaders(payload?.headers);
 		const url = chessTarget(payload?.url);
 		const method = String(payload?.method || "GET").toUpperCase();
@@ -415,6 +443,7 @@ export function createChessGateway({
 				"Shared Chess proxy is disabled or its test bandwidth limit was reached."
 			);
 		}
+		if (requestBudget.quotaExceeded) return quotaLimit();
 		if (
 			!["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].includes(
 				method
@@ -437,7 +466,8 @@ export function createChessGateway({
 			(["GET", "HEAD"].includes(method) && body.length)
 		)
 			return responseEnvelope(413);
-		if (!budget.charge(body.length + 2048)) {
+		if (!requestBudget.charge(body.length + 2048)) {
+			if (requestBudget.quotaExceeded && budget.available) return quotaLimit();
 			note("connection disabled or bandwidth cap reached");
 			return unavailable(503, "Shared Chess proxy bandwidth limit reached.");
 		}
@@ -449,12 +479,13 @@ export function createChessGateway({
 				method,
 				headers,
 				body,
-				budget
+				requestBudget
 			);
 			if (response.status >= 500) note("relay server-error response");
 			else if (response.status >= 400) note("relay client-error response");
 			return response;
 		} catch (error) {
+			if (requestBudget.quotaExceeded && budget.available) return quotaLimit();
 			if (!budget.available) {
 				note("connection disabled or bandwidth cap reached");
 				return unavailable(503, "Shared Chess proxy bandwidth limit reached.");
@@ -469,20 +500,39 @@ export function createChessGateway({
 		}
 	}
 	function register(fastify) {
-		fastify.get("/chess/status", (_request, reply) =>
-			reply
-				.header("Cache-Control", "no-store")
-				.send({ enabled: !!agent, available: available() })
-		);
+		fastify.get("/chess/status", async (request, reply) => {
+			reply.header("Cache-Control", "no-store");
+			const quota = await access.authorize(
+				bearerKey(request.headers.authorization)
+			);
+			if (!quota)
+				return reply
+					.code(401)
+					.send({ error: "Chess access key invalid or unavailable." });
+			return reply.send({
+				enabled: !!agent,
+				available: available() && quota.available,
+				remaining: quota.remaining,
+				limit: CHESS_HOURLY_BYTES,
+				resetAt: new Date(quota.resetAt).toISOString(),
+			});
+		});
 		fastify.post(
 			"/chess/relay",
 			{ bodyLimit: 2 * 1024 * 1024 },
 			async (request, reply) => {
 				if (!sameOrigin(request.raw))
 					return reply.code(403).send({ error: "Forbidden" });
+				const quota = await access.authorize(
+					bearerKey(request.headers.authorization)
+				);
+				if (!quota)
+					return reply
+						.code(401)
+						.send({ error: "Chess access key invalid or unavailable." });
 				return reply
 					.header("Cache-Control", "no-store")
-					.send(await relay(request.body));
+					.send(await relay(request.body, quota));
 			}
 		);
 	}
@@ -494,6 +544,7 @@ export function createChessGateway({
 		sockets.handleUpgrade(request, socket, head, (client) => {
 			activeSockets++;
 			let upstream;
+			let requestBudget;
 			let started = false;
 			const timer = setTimeout(
 				() => client.close(1008, "Connection request timed out"),
@@ -508,17 +559,22 @@ export function createChessGateway({
 				close();
 			});
 			client.on("error", close);
-			client.on("message", (data, binary) => {
+			client.on("message", async (data, binary) => {
 				if (!started) {
 					started = true;
-					clearTimeout(timer);
 					try {
 						if (binary || data.length > 65536) throw new Error();
 						const {
 							url: target,
 							protocols,
 							headers,
+							key,
 						} = JSON.parse(data.toString());
+						const quota = await access.authorize(key);
+						if (!quota || client.readyState !== WebSocket.OPEN)
+							throw new Error();
+						clearTimeout(timer);
+						requestBudget = combined(quota);
 						const url = chessTarget(target, true);
 						if (
 							!url ||
@@ -527,7 +583,7 @@ export function createChessGateway({
 							!protocols.every(
 								(p) => typeof p === "string" && p.length < 128
 							) ||
-							!budget.charge(4096)
+							!requestBudget.charge(4096)
 						)
 							throw new Error();
 						upstream = new WebSocket(url, protocols, {
@@ -546,7 +602,7 @@ export function createChessGateway({
 						});
 						upstream.on("message", (message, isBinary) => {
 							if (
-								!budget.charge(message.length + 64) ||
+								!requestBudget.charge(message.length + 64) ||
 								client.bufferedAmount > maxBody
 							) {
 								client.close(1008, "Chess bandwidth limit");
@@ -579,7 +635,7 @@ export function createChessGateway({
 					!upstream ||
 					upstream.readyState !== WebSocket.OPEN ||
 					upstream.bufferedAmount > maxBody ||
-					!budget.charge(data.length + 64)
+					!requestBudget?.charge(data.length + 64)
 				) {
 					client.close(1008, "Chess connection unavailable");
 					close();

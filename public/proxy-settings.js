@@ -295,15 +295,17 @@ export function initProxySettings(connection) {
 			setBusy(false);
 		}
 	};
-	async function selectManagedChess() {
+	async function selectManagedChess(chessKey) {
 		await ready;
-		if (mode === "chess" && connectionState === "ready") return true;
+		if (typeof chessKey !== "string" || !/^cg_[a-f0-9]{64}$/.test(chessKey))
+			return false;
 		let timer;
 		try {
 			await Promise.race([
 				connection.setTransport("/chess-transport.js", [
 					{
 						managedChess: true,
+						chessKey,
 						websocket:
 							(location.protocol === "https:" ? "wss://" : "ws://") +
 							location.host +

@@ -211,15 +211,69 @@ test("blocked navigation redirects; blocked subresources do not touch proxy; usa
 });
 
 test("cross-origin callers blocked, status contains no credentials", async () => {
+	const key = "cg_" + "a".repeat(64);
+	let remaining = 4096;
+	let calls = 0;
+	const quota = {
+		resetAt: Date.now() + 3600000,
+		get remaining() {
+			return remaining;
+		},
+		get available() {
+			return remaining > 0;
+		},
+		charge(bytes) {
+			if (bytes > remaining) {
+				remaining = 0;
+				return false;
+			}
+			remaining -= bytes;
+			return true;
+		},
+	};
 	const gateway = createChessGateway({
 		enabled: true,
 		proxyUrl: "test:test@proxy.test:8080",
 		agentFactory: () => ({}),
+		access: { authorize: async (value) => (value === key ? quota : null) },
+		fetchUpstream: async () => {
+			calls++;
+			return { status: 200 };
+		},
 	});
 	const app = Fastify();
 	gateway.register(app);
 	const status = await app.inject("/chess/status");
-	assert.deepEqual(status.json(), { enabled: true, available: true });
+	assert.equal(status.statusCode, 401);
+	const auth = {
+		authorization: `Bearer ${key}`,
+		host: "browser.test",
+		origin: "https://browser.test",
+	};
+	const authorizedStatus = await app.inject({
+		url: "/chess/status",
+		headers: auth,
+	});
+	assert.equal(authorizedStatus.json().remaining, 4096);
+	assert.ok(!authorizedStatus.body.includes(key));
+	const relay = (headers, url = CHESS_HOME) =>
+		app.inject({
+			method: "POST",
+			url: "/chess/relay",
+			headers,
+			payload: { url, body: "" },
+		});
+	assert.equal(
+		(await relay({ host: "browser.test", origin: "https://browser.test" }))
+			.statusCode,
+		401
+	);
+	assert.equal((await relay(auth, "https://evil.test/")).json().status, 403);
+	assert.equal(calls, 0);
+	assert.equal((await relay(auth)).json().status, 200);
+	assert.equal((await relay(auth)).json().status, 200);
+	assert.equal((await relay(auth)).json().status, 429);
+	assert.equal(calls, 2);
 	const forbidden = await app.inject({
 		method: "POST",
 		url: "/chess/relay",

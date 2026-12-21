@@ -488,8 +488,7 @@ body[data-chess="true"] .chess-direct {
 .chess-direct:hover {
 	background: #303030;
 }
-#browser-home,
-#open-chess {
+#browser-home {
 	cursor: pointer;
 	background: var(--surface);
 	color: var(--text);
@@ -498,8 +497,7 @@ body[data-chess="true"] .chess-direct {
 	padding: 7px 12px;
 	font-weight: 600;
 }
-#browser-home:hover,
-#open-chess:hover {
+#browser-home:hover {
 	background: #303030;
 }
 body:has(#sj-frame) .browser-home {
@@ -546,7 +544,7 @@ body:has(#sj-frame) .proxy-panel {
 	box-shadow: 0 12px 40px #0008;
 }
 .chess-launch {
-	display: flex;
+	display: none;
 	gap: 12px;
 	align-items: center;
 	justify-content: space-between;
@@ -578,6 +576,7 @@ body[data-chess="true"] .browser-home {
 	padding: 66px 24px 24px;
 }
 body[data-chess="true"] .chess-launch {
+	display: flex;
 	margin-top: 0;
 }
 body[data-chess="true"]:has(#sj-frame) .browser-home {
