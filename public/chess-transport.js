@@ -7,8 +7,14 @@ function encodeBody(bytes) {
 }
 
 export default class ChessTransport {
+	constructor(key) {
+		this.key = key;
+	}
 	async init() {
-		const response = await fetch("/chess/status", { cache: "no-store" });
+		const response = await fetch("/chess/status", {
+			cache: "no-store",
+			headers: { authorization: `Bearer ${this.key}` },
+		});
 		const status = await response.json();
 		if (!response.ok || !status.enabled || !status.available)
 			throw new Error("Shared Chess proxy unavailable.");
@@ -21,7 +27,10 @@ export default class ChessTransport {
 		const response = await fetch("/chess/relay", {
 			method: "POST",
 			credentials: "omit",
-			headers: { "content-type": "application/json" },
+			headers: {
+				"content-type": "application/json",
+				authorization: `Bearer ${this.key}`,
+			},
 			body: JSON.stringify({
 				url: url.href,
 				method,
@@ -52,7 +61,9 @@ export default class ChessTransport {
 		socket.binaryType = "arraybuffer";
 		let opened = false;
 		socket.onopen = () =>
-			socket.send(JSON.stringify({ url: url.href, protocols, headers }));
+			socket.send(
+				JSON.stringify({ url: url.href, protocols, headers, key: this.key })
+			);
 		socket.onmessage = (event) => {
 			if (typeof event.data !== "string") {
 				if (opened) onmessage(event.data);
