@@ -218,7 +218,12 @@ self.onconnect = ({ ports: [port] }) => {
 			if (
 				!owners.size ||
 				args?.websocket !== expected ||
-				(args.managedChess && (args.managedChess !== true || args.proxy)) ||
+				(args.managedChess &&
+					(args.managedChess !== true ||
+						args.proxy ||
+						typeof args.chessKey !== "string" ||
+						!/^cg_[a-f0-9]{64}$/.test(args.chessKey))) ||
+				(!args.managedChess && args.chessKey !== undefined) ||
 				(args.proxy && !/^(http|socks5h|socks4a):\/\//.test(args.proxy))
 			) {
 				reply.postMessage({
@@ -229,7 +234,9 @@ self.onconnect = ({ ports: [port] }) => {
 			}
 			start({
 				websocket: expected,
-				...(args.managedChess ? { managedChess: true } : {}),
+				...(args.managedChess
+					? { managedChess: true, chessKey: args.chessKey }
+					: {}),
 				...(args.proxy ? { proxy: args.proxy } : {}),
 			});
 			selectionReply = reply;
