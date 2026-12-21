@@ -10,6 +10,14 @@ const maxUpload = 1024 * 1024;
 const domains = ["chess.com", "chesscomfiles.com"];
 const isChessSiteHost = (host) =>
 	host === "chess.com" || host.endsWith(".chess.com");
+const verificationHost = "challenges.cloudflare.com";
+const isChessHost = (host) =>
+	domains.some((domain) => host === domain || host.endsWith("." + domain));
+const isVerificationResource = (url) =>
+	url.hostname === verificationHost &&
+	(url.pathname === "/turnstile/v0/api.js" ||
+		(url.pathname.startsWith("/cdn-cgi/challenge-platform/") &&
+			!/%(?:2f|5c|2e)/i.test(url.pathname)));
 const forbiddenHeaders =
 	/^(host|connection|content-length|transfer-encoding|upgrade|keep-alive|te|trailer|expect|accept-encoding|proxy-.*|sec-websocket-.*)$/i;
 
@@ -25,10 +33,8 @@ export function chessTarget(value, websocket = false) {
 		)
 			return null;
 		if (
-			!domains.some(
-				(domain) =>
-					url.hostname === domain || url.hostname.endsWith("." + domain)
-			)
+			!isChessHost(url.hostname) &&
+			(websocket || !isVerificationResource(url))
 		)
 			return null;
 		return url;
@@ -99,10 +105,17 @@ export class ChessProxyAgent extends https.Agent {
 		this.proxy = proxy;
 	}
 	createConnection(options, callback) {
-		const target = chessTarget("https://" + options.host + "/");
-		if (!target || Number(options.port || 443) !== 443)
+		// HTTP request targets are validated separately before the agent is used.
+		// Only the exact verification host may be added to the TLS tunnel list.
+		const host = options.host;
+		if (
+			typeof host !== "string" ||
+			(chessTarget("https://" + host + "/")?.hostname !== host &&
+				host !== verificationHost) ||
+			Number(options.port || 443) !== 443
+		)
 			return callback(new Error("Destination blocked."));
-		const authority = target.hostname + ":443";
+		const authority = host + ":443";
 		let completed = false;
 		const finish = (error, socket) => {
 			if (completed) {
@@ -136,7 +149,7 @@ export class ChessProxyAgent extends https.Agent {
 			if (head.length) socket.unshift(head);
 			const secured = tls.connect({
 				socket,
-				servername: target.hostname,
+				servername: host,
 				rejectUnauthorized: true,
 			});
 			secured.setTimeout(10000, () =>
@@ -178,6 +191,21 @@ function navigation(headers) {
 		headers["sec-fetch-mode"] === "navigate" ||
 		["document", "iframe"].includes(headers["sec-fetch-dest"])
 	);
+}
+function allowedRequest(url, method, headers) {
+	if (!url) return false;
+	if (url.hostname === verificationHost) {
+		// Let the genuine challenge script/embedded frame run; do not permit
+		// external top-level navigation, arbitrary methods or verification APIs.
+		return (
+			isVerificationResource(url) &&
+			["GET", "HEAD", "POST", "OPTIONS"].includes(method) &&
+			(!navigation(headers) || headers["sec-fetch-dest"] === "iframe") &&
+			(url.pathname !== "/turnstile/v0/api.js" ||
+				["GET", "HEAD"].includes(method))
+		);
+	}
+	return !navigation(headers) || isChessSiteHost(url.hostname);
 }
 function responseEnvelope(
 	status,
@@ -254,7 +282,9 @@ function upstreamFetch(agent, url, method, headers, body, budget) {
 						) {
 							const destination = new URL(raw.location[0], url);
 							destination.hash = "";
-							if (!chessTarget(destination.href)) {
+							if (
+								!allowedRequest(chessTarget(destination.href), method, headers)
+							) {
 								resolve(navigation(headers) ? redirectHome() : denied());
 								return;
 							}
@@ -318,14 +348,14 @@ export function createChessGateway({
 	async function relay(payload) {
 		const headers = safeHeaders(payload?.headers);
 		const url = chessTarget(payload?.url);
-		if (!url || (navigation(headers) && !isChessSiteHost(url.hostname)))
+		const method = String(payload?.method || "GET").toUpperCase();
+		if (!allowedRequest(url, method, headers))
 			return navigation(headers) ? redirectHome() : denied();
 		if (!available())
 			return unavailable(
 				503,
 				"Shared Chess proxy is disabled or its test bandwidth limit was reached."
 			);
-		const method = String(payload?.method || "GET").toUpperCase();
 		if (
 			!["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].includes(
 				method
