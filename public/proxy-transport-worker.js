@@ -8,6 +8,11 @@ const quiet = () => {};
 for (const key of ["log", "info", "debug", "warn", "error"])
 	console[key] = quiet;
 function diagnostic(error, phase) {
+	if (
+		phase === "initialize" &&
+		error?.message === "libcurl runtime initialization failed."
+	)
+		return "Browser network runtime failed to initialize. Reload Gurt's Browser.";
 	const code = /(?:error code|Transport code) (\d{1,3})\b/i.exec(
 		String(error?.message || "")
 	)?.[1];

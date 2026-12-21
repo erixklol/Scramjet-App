@@ -32,7 +32,7 @@ const scramjet = new ScramjetController({
 
 scramjet.init();
 
-const connection = new BareMux.BareMuxConnection("/proxy-worker.js?v=3");
+const connection = new BareMux.BareMuxConnection("/proxy-worker.js?v=4");
 
 const settings = initProxySettings(connection);
 

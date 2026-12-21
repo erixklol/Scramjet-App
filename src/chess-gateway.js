@@ -139,11 +139,25 @@ export class ChessProxyAgent extends https.Agent {
 		tunnel.setTimeout(10000, () =>
 			tunnel.destroy(new Error("Proxy timed out."))
 		);
-		tunnel.once("error", () => finish(new Error("Proxy connection failed.")));
+		tunnel.once("error", (error) =>
+			finish(
+				new Error(
+					error.message === "Proxy timed out."
+						? "Proxy timed out."
+						: "Proxy connection failed."
+				)
+			)
+		);
 		tunnel.once("connect", (response, socket, head) => {
 			if (response.statusCode !== 200) {
 				socket.destroy();
-				finish(new Error("Proxy rejected the connection."));
+				finish(
+					new Error(
+						response.statusCode === 407
+							? "Proxy authentication rejected."
+							: "Proxy rejected the connection."
+					)
+				);
 				return;
 			}
 			if (head.length) socket.unshift(head);
@@ -155,7 +169,15 @@ export class ChessProxyAgent extends https.Agent {
 			secured.setTimeout(10000, () =>
 				secured.destroy(new Error("TLS timed out."))
 			);
-			secured.once("error", () => finish(new Error("Destination TLS failed.")));
+			secured.once("error", (error) =>
+				finish(
+					new Error(
+						error.message === "TLS timed out."
+							? "TLS timed out."
+							: "Destination TLS failed."
+					)
+				)
+			);
 			secured.once("secureConnect", () => {
 				secured.setTimeout(0);
 				finish(null, secured);
@@ -229,6 +251,24 @@ const unavailable = (status, message) =>
 		Buffer.from(message)
 	);
 
+// Never expose raw upstream errors: they may contain URLs, cookies or secrets.
+function chessFailureReason(error) {
+	const reasons = new Map([
+		["Destination blocked.", "destination denied"],
+		["Proxy timed out.", "proxy tunnel timed out"],
+		["Proxy connection failed.", "proxy gateway connection failed"],
+		["Proxy authentication rejected.", "proxy authentication rejected"],
+		["Proxy rejected the connection.", "proxy tunnel rejected"],
+		["TLS timed out.", "destination TLS timed out"],
+		["Destination TLS failed.", "destination TLS validation failed"],
+		["Chess request timed out.", "upstream request timed out"],
+		["Chess bandwidth limit.", "response size limit reached"],
+		["Unsupported encoding.", "unsupported upstream response encoding"],
+		["Chess response failed.", "upstream response processing failed"],
+	]);
+	return reasons.get(error?.message) || "upstream request failed";
+}
+
 function upstreamFetch(agent, url, method, headers, body, budget) {
 	return new Promise((resolve, reject) => {
 		const request = https.request(
@@ -297,8 +337,14 @@ function upstreamFetch(agent, url, method, headers, body, budget) {
 								response.statusMessage
 							)
 						);
-					} catch {
-						reject(new Error("Chess response failed."));
+					} catch (error) {
+						reject(
+							new Error(
+								error.message === "Unsupported encoding."
+									? "Unsupported encoding."
+									: "Chess response failed."
+							)
+						);
 					}
 				});
 			}
@@ -381,10 +427,12 @@ export function createChessGateway({
 		active++;
 		try {
 			return await fetchUpstream(agent, url, method, headers, body, budget);
-		} catch {
+		} catch (error) {
+			if (!budget.available)
+				return unavailable(503, "Shared Chess proxy bandwidth limit reached.");
 			return unavailable(
 				502,
-				"The residential Chess connection failed. Contact the site owner."
+				`The residential Chess connection failed (${chessFailureReason(error)}). Contact the site owner.`
 			);
 		} finally {
 			active--;
