@@ -39,6 +39,7 @@ const settings = initProxySettings(connection);
 const proxyPanel = document.getElementById("proxy-settings");
 const chessUrl = "https://www.chess.com/";
 const chessMode = new URLSearchParams(location.search).get("app") === "chess";
+let chessKey = "";
 if (chessMode) {
 	document.body.dataset.chess = "true";
 	document.getElementById("browser-home").textContent = "Chess home";
@@ -56,7 +57,7 @@ async function navigate(url, requireManagedChess = false) {
 	}
 
 	await settings.ready;
-	if (requireManagedChess && !(await settings.selectManagedChess())) {
+	if (requireManagedChess && !(await settings.selectManagedChess(chessKey))) {
 		error.textContent =
 			"The shared Chess connection is unavailable. Try again later or contact the site owner.";
 		return;
@@ -98,17 +99,16 @@ async function navigate(url, requireManagedChess = false) {
 
 form.addEventListener("submit", async (event) => {
 	event.preventDefault();
-	if (chessMode) return navigate(chessUrl, true);
+	if (chessMode) {
+		if (chessKey) await navigate(chessUrl, true);
+		return;
+	}
 	await navigate(search(address.value, searchEngine.value));
 });
 
-document.getElementById("open-chess").addEventListener("click", () => {
-	if (chessMode) void navigate(chessUrl, true);
-	else location.assign("/?app=chess");
-});
 document.getElementById("browser-home").addEventListener("click", () => {
 	if (chessMode) {
-		void navigate(chessUrl, true);
+		if (chessKey) void navigate(chessUrl, true);
 		return;
 	}
 	document.getElementById("sj-frame")?.remove();
@@ -119,7 +119,75 @@ document.addEventListener("keydown", (event) => {
 	if (event.key === "Escape") proxyPanel.open = false;
 });
 
-// Only a fixed, allowlisted shortcut may arrive from the main Gurt's Games site.
+// Key entry belongs to the main site; never pass access keys in URLs.
 if (chessMode) {
-	void navigate(chessUrl, true);
+	const parents = new Set([
+		"https://gurtsgames.lovable.app",
+		"https://servergurt.site",
+		"https://www.servergurt.site",
+	]);
+	let poll;
+	let generation = 0;
+	window.addEventListener("message", async (event) => {
+		if (
+			window.parent === window ||
+			event.source !== window.parent ||
+			!parents.has(event.origin) ||
+			event.data?.type !== "gurts-chess-key" ||
+			typeof event.data.key !== "string" ||
+			!/^cg_[a-f0-9]{64}$/.test(event.data.key)
+		)
+			return;
+		const key = event.data.key;
+		const current = ++generation;
+		clearInterval(poll);
+		chessKey = "";
+		document.getElementById("sj-frame")?.remove();
+		const status = async () => {
+			try {
+				const response = await fetch("/chess/status", {
+					cache: "no-store",
+					headers: { authorization: `Bearer ${key}` },
+				});
+				if (current !== generation) return false;
+				if (!response.ok) throw new Error();
+				const result = await response.json();
+				if (current !== generation) return false;
+				window.parent.postMessage(
+					{
+						type: "gurts-chess-status",
+						authorized: true,
+						available: result.available,
+						remaining: result.remaining,
+						limit: result.limit,
+						resetAt: result.resetAt,
+					},
+					event.origin
+				);
+				if (!result.available) {
+					chessKey = "";
+					document.getElementById("sj-frame")?.remove();
+					error.textContent =
+						"Chess is unavailable or the bandwidth allowance has been reached.";
+				}
+				return result.available === true;
+			} catch {
+				if (current !== generation) return false;
+				chessKey = "";
+				document.getElementById("sj-frame")?.remove();
+				clearInterval(poll);
+				error.textContent = "Chess access key is invalid or unavailable.";
+				window.parent.postMessage(
+					{ type: "gurts-chess-status", authorized: false },
+					event.origin
+				);
+				return false;
+			}
+		};
+		if ((await status()) && current === generation) {
+			chessKey = key;
+			void navigate(chessUrl, true);
+			poll = setInterval(() => void status(), 15000);
+		}
+	});
 }
