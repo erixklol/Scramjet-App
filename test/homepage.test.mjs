@@ -16,6 +16,7 @@ test("Chess toolbar offers an optional direct link, not a proxy fallback", () =>
 	);
 });
 test("homepage preserves IDs, dependencies and attribution", () => {
+	assert.ok(!html.includes('id="open-chess"'));
 	for (const id of [
 		"sj-form",
 		"sj-address",
@@ -60,6 +61,7 @@ for (const [input, expected, route, mode, goFails = false] of [
 			(goFails ? " (frame error)" : ""),
 		async () => {
 			let submit,
+				receive,
 				registered = false,
 				transport,
 				destination,
@@ -79,7 +81,31 @@ for (const [input, expected, route, mode, goFails = false] of [
 				"open-chess": { addEventListener() {} },
 				"browser-home": { addEventListener() {} },
 			};
+			const parent = { postMessage() {} };
 			const context = vm.createContext({
+				window: {
+					parent,
+					addEventListener: (name, fn) => {
+						if (name === "message") receive = fn;
+					},
+				},
+				clearInterval() {},
+				setInterval() {},
+				fetch: async (_url, options) => {
+					assert.equal(
+						options.headers.authorization,
+						"Bearer cg_" + "a".repeat(64)
+					);
+					return {
+						ok: true,
+						json: async () => ({
+							available: true,
+							remaining: 15000000,
+							limit: 15000000,
+							resetAt: new Date().toISOString(),
+						}),
+					};
+				},
 				URL,
 				URLSearchParams,
 				initProxySettings: () => ({
@@ -136,8 +162,18 @@ for (const [input, expected, route, mode, goFails = false] of [
 				context
 			);
 			let prevented = false;
-			if (route) await new Promise((resolve) => setTimeout(resolve, 0));
-			else
+			if (route) {
+				assert.equal(destination, undefined);
+				const data = { type: "gurts-chess-key", key: "cg_" + "a".repeat(64) };
+				await receive({ origin: "https://evil.test", source: parent, data });
+				assert.equal(destination, undefined);
+				await receive({
+					origin: "https://gurtsgames.lovable.app",
+					source: parent,
+					data,
+				});
+				await new Promise((resolve) => setTimeout(resolve, 0));
+			} else
 				await submit({
 					preventDefault() {
 						prevented = true;
