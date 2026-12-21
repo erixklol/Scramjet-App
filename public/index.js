@@ -81,11 +81,19 @@ async function navigate(url, requireManagedChess = false) {
 	}
 	proxyPanel.open = false;
 	document.getElementById("sj-frame")?.remove();
-	const frame = scramjet.createFrame();
-	frame.frame.id = "sj-frame";
-	frame.frame.title = "Browser content";
-	document.body.appendChild(frame.frame);
-	frame.go(url);
+	let frame;
+	try {
+		frame = scramjet.createFrame();
+		frame.frame.id = "sj-frame";
+		frame.frame.title = "Browser content";
+		document.body.appendChild(frame.frame);
+		await frame.go(url);
+	} catch {
+		frame?.frame.remove();
+		error.textContent = requireManagedChess
+			? "The embedded Chess page could not open. Retry or open Chess.com directly."
+			: "The page could not open. Please retry.";
+	}
 }
 
 form.addEventListener("submit", async (event) => {
