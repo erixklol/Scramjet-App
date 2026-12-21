@@ -6,6 +6,7 @@ import { server as wisp, logging } from "@mercuryworkshop/wisp-js/server";
 import Fastify from "fastify";
 import fastifyStatic from "@fastify/static";
 import { createChessGateway } from "./chess-gateway.js";
+import { adaptCurlTransport } from "./libcurl-adapter.js";
 
 import { scramjetPath } from "@mercuryworkshop/scramjet/path";
 import { libcurlPath } from "@mercuryworkshop/libcurl-transport";
@@ -13,18 +14,9 @@ import { baremuxPath } from "@mercuryworkshop/bare-mux/node";
 
 const publicPath = fileURLToPath(new URL("../public/", import.meta.url));
 const chessGateway = createChessGateway();
-// libcurl-transport 1.5.2 passes proxy to HTTPSession but omits it from WebSockets.
-// Apply a narrow, fail-closed compatibility patch, preserving the upstream source/license.
+// Apply the narrowly scoped compatibility patch to the pinned upstream bundle.
 const curlSource = readFileSync(libcurlPath + "/index.mjs", "utf8");
-const socketOptions = "headers: requestHeaders\n    });";
-if (curlSource.split(socketOptions).length !== 2)
-	throw new Error(
-		"CurlTransport compatibility changed; review the WebSocket proxy adapter."
-	);
-const personalCurlSource = curlSource.replace(
-	socketOptions,
-	"headers: requestHeaders, proxy: this.proxy\n    });"
-);
+const personalCurlSource = adaptCurlTransport(curlSource);
 
 // Wisp Configuration: Refer to the documentation at https://www.npmjs.com/package/@mercuryworkshop/wisp-js
 

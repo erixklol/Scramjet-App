@@ -1,7 +1,7 @@
 import { importProxy, manualProxy } from "./proxy-config.js";
 export function initProxySettings(connection) {
 	const $ = (id) => document.getElementById(id);
-	const control = new SharedWorker("/proxy-worker.js?v=3", "bare-mux-worker");
+	const control = new SharedWorker("/proxy-worker.js?v=4", "bare-mux-worker");
 	let resolveReady;
 	const ready = new Promise((resolve) => {
 		resolveReady = resolve;
@@ -69,7 +69,7 @@ export function initProxySettings(connection) {
 	control.port.onmessage = ({ data }) => {
 		if (data.spawn) {
 			engine?.port.close();
-			engine = new SharedWorker("/proxy-transport-worker.js?v=3", {
+			engine = new SharedWorker("/proxy-transport-worker.js?v=4", {
 				name: data.engineName,
 				type: "module",
 			});
@@ -195,7 +195,7 @@ export function initProxySettings(connection) {
 			const custom = $("proxy-choice").value === "custom";
 			const proxy = custom ? configuredProxy() : null;
 			stage = "connection";
-			testWorker = new SharedWorker("/proxy-transport-worker.js?v=3", {
+			testWorker = new SharedWorker("/proxy-transport-worker.js?v=4", {
 				name: "gurt-test-" + crypto.randomUUID(),
 				type: "module",
 			});

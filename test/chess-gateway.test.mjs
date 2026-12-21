@@ -248,7 +248,7 @@ test("actual CONNECT agent sends only the chosen approved hostname and authentic
 			new Promise((resolve, reject) =>
 				https.get(CHESS_HOME, { agent }, resolve).on("error", reject)
 			),
-			/Proxy rejected/
+			/Proxy authentication rejected/
 		);
 		assert.deepEqual(captured, {
 			url: "www.chess.com:443",
@@ -265,6 +265,30 @@ test("actual CONNECT agent sends only the chosen approved hostname and authentic
 	} finally {
 		agent.destroy();
 		await new Promise((resolve) => server.close(resolve));
+	}
+});
+
+test("relay reports a safe failure category without exposing upstream error details", async () => {
+	for (const [error, message] of [
+		["Proxy authentication rejected.", "proxy authentication rejected"],
+		["Destination TLS failed.", "destination TLS validation failed"],
+		["Unsupported encoding.", "unsupported upstream response encoding"],
+		["failure containing a private credential", "upstream request failed"],
+	]) {
+		const gateway = createChessGateway({
+			enabled: true,
+			proxyUrl: "test:test@proxy.test:8080",
+			agentFactory: () => ({}),
+			fetchUpstream: async () => {
+				throw new Error(error);
+			},
+		});
+		const response = await gateway.relay({ url: CHESS_HOME, body: "" });
+		assert.equal(response.status, 502);
+		const body = Buffer.from(response.body, "base64").toString("utf8");
+		assert.ok(body.includes(message));
+		assert.ok(!body.includes("private credential"));
+		assert.ok(!body.includes("proxy.test"));
 	}
 });
 
