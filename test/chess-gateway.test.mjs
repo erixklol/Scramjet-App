@@ -292,6 +292,33 @@ test("relay reports a safe failure category without exposing upstream error deta
 	}
 });
 
+test("gateway diagnostics are bounded and do not log request data", async () => {
+	const logs = [];
+	let attempts = 0;
+	const gateway = createChessGateway({
+		enabled: true,
+		proxyUrl: "test:secret@proxy.test:8080",
+		agentFactory: () => ({}),
+		diagnosticLog: (message) => logs.push(message),
+		fetchUpstream: async () => {
+			if (++attempts === 1) return { status: 403 };
+			throw new Error("secret URL or credentials");
+		},
+	});
+	const relay = (url) =>
+		gateway.relay({ url, headers: { Cookie: "secret" }, body: "" });
+	await relay("https://example.test/secret");
+	await relay("https://example.test/secret");
+	await relay("https://www.chess.com/?secret=1");
+	await relay("https://www.chess.com/?secret=2");
+	await relay("https://www.chess.com/?secret=3");
+	assert.deepEqual(logs, [
+		"[chess-gateway] request rejected by destination policy",
+		"[chess-gateway] relay client-error response",
+		"[chess-gateway] upstream transport failure",
+	]);
+});
+
 test("WebSocket gateway rejects an offsite target before dialing the proxy", async () => {
 	const gateway = createChessGateway({
 		enabled: true,

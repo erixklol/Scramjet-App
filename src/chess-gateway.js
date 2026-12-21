@@ -376,6 +376,7 @@ export function createChessGateway({
 	limit = Number(process.env.CHESS_PROXY_MAX_BYTES || 20000000),
 	fetchUpstream = upstreamFetch,
 	agentFactory = (proxy) => new ChessProxyAgent(proxy),
+	diagnosticLog = console.info,
 } = {}) {
 	const proxy = enabled ? readProxyConfig(proxyUrl) : null;
 	const budget = createBudget(
@@ -391,25 +392,39 @@ export function createChessGateway({
 	let active = 0,
 		activeSockets = 0;
 	const available = () => !!agent && budget.available;
+	const lastLog = new Map();
+	// Log fixed categories only; never log targets, headers, bodies or credentials.
+	function note(category) {
+		const now = Date.now();
+		if (now - (lastLog.get(category) ?? -Infinity) < 60000) return;
+		lastLog.set(category, now);
+		diagnosticLog(`[chess-gateway] ${category}`);
+	}
 	async function relay(payload) {
 		const headers = safeHeaders(payload?.headers);
 		const url = chessTarget(payload?.url);
 		const method = String(payload?.method || "GET").toUpperCase();
-		if (!allowedRequest(url, method, headers))
+		if (!allowedRequest(url, method, headers)) {
+			note("request rejected by destination policy");
 			return navigation(headers) ? redirectHome() : denied();
-		if (!available())
+		}
+		if (!available()) {
+			note("connection disabled or bandwidth cap reached");
 			return unavailable(
 				503,
 				"Shared Chess proxy is disabled or its test bandwidth limit was reached."
 			);
+		}
 		if (
 			!["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].includes(
 				method
 			)
 		)
 			return denied();
-		if (active >= 12)
+		if (active >= 12) {
+			note("HTTP concurrency limit reached");
 			return unavailable(429, "Chess connection busy. Try again shortly.");
+		}
 		if (
 			typeof payload?.body !== "string" ||
 			payload.body.length > Math.ceil((maxUpload * 4) / 3) + 4 ||
@@ -422,14 +437,29 @@ export function createChessGateway({
 			(["GET", "HEAD"].includes(method) && body.length)
 		)
 			return responseEnvelope(413);
-		if (!budget.charge(body.length + 2048))
+		if (!budget.charge(body.length + 2048)) {
+			note("connection disabled or bandwidth cap reached");
 			return unavailable(503, "Shared Chess proxy bandwidth limit reached.");
+		}
 		active++;
 		try {
-			return await fetchUpstream(agent, url, method, headers, body, budget);
+			const response = await fetchUpstream(
+				agent,
+				url,
+				method,
+				headers,
+				body,
+				budget
+			);
+			if (response.status >= 500) note("relay server-error response");
+			else if (response.status >= 400) note("relay client-error response");
+			return response;
 		} catch (error) {
-			if (!budget.available)
+			if (!budget.available) {
+				note("connection disabled or bandwidth cap reached");
 				return unavailable(503, "Shared Chess proxy bandwidth limit reached.");
+			}
+			note("upstream transport failure");
 			return unavailable(
 				502,
 				`The residential Chess connection failed (${chessFailureReason(error)}). Contact the site owner.`
@@ -534,11 +564,13 @@ export function createChessGateway({
 									{ binary: isBinary }
 								);
 						});
-						upstream.once("error", () =>
-							client.close(1011, "Chess connection failed")
-						);
+						upstream.once("error", () => {
+							note("upstream WebSocket failure");
+							client.close(1011, "Chess connection failed");
+						});
 						upstream.once("close", () => client.close(1000));
 					} catch {
+						note("WebSocket request rejected");
 						client.close(1008, "Chess destination blocked");
 					}
 					return;
