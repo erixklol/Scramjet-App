@@ -120,8 +120,14 @@ document.addEventListener("keydown", (event) => {
 });
 
 // "Open Chess" on the main site: a fixed shortcut, so a link can't open other sites.
-if (new URLSearchParams(location.search).get("open") === "chess")
-	void navigate(chessUrl);
+const launch = new URLSearchParams(location.search);
+if (launch.get("open") === "chess") {
+	// The server just gave this visitor a sticky proxy. A connection opened before
+	// that, by another tab, doesn't have it, and a personal proxy would replace it.
+	void (
+		launch.has("sticky") ? settings.reconnectDefault() : Promise.resolve()
+	).then(() => navigate(chessUrl));
+}
 
 // Key entry belongs to the main site; never pass access keys in URLs.
 if (chessMode) {

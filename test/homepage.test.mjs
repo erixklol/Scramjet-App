@@ -55,6 +55,8 @@ for (const [input, expected, route, mode, goFails = false] of [
 	["", "https://www.chess.com/", "?open=chess", "default"],
 	["", "https://www.chess.com/", "?open=chess", "custom"],
 	["", undefined, "?open=chess", "chess"],
+	["", "https://www.chess.com/", "?open=chess&sticky=1", "custom"],
+	["", undefined, "?sticky=1&open=other", "default"],
 	["", undefined, "?open=https://evil.test/", "default"],
 ])
 	test(
@@ -66,6 +68,7 @@ for (const [input, expected, route, mode, goFails = false] of [
 		async () => {
 			let submit,
 				receive,
+				reconnected = false,
 				registered = false,
 				transport,
 				destination,
@@ -115,6 +118,10 @@ for (const [input, expected, route, mode, goFails = false] of [
 				initProxySettings: () => ({
 					ready: Promise.resolve(),
 					selectManagedChess: async () => mode === "chess",
+					reconnectDefault: async () => {
+						assert.equal(destination, undefined);
+						reconnected = true;
+					},
 					getState: () => ({ mode, connectionState: "ready" }),
 				}),
 				document: {
@@ -166,9 +173,10 @@ for (const [input, expected, route, mode, goFails = false] of [
 				context
 			);
 			let prevented = false;
-			if (route.startsWith("?open=")) {
+			if (route.includes("open=")) {
 				await new Promise((resolve) => setTimeout(resolve, 0));
-				if (route !== "?open=chess") {
+				assert.equal(reconnected, route === "?open=chess&sticky=1");
+				if (!route.startsWith("?open=chess")) {
 					assert.equal(registered, false);
 					assert.equal(destination, undefined);
 					return;
