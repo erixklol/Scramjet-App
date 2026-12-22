@@ -143,6 +143,7 @@ if (chessMode) {
 		clearInterval(poll);
 		chessKey = "";
 		document.getElementById("sj-frame")?.remove();
+		// Resolves to true (usable), false (not right now) or null (key refused).
 		const status = async () => {
 			try {
 				const response = await fetch("/chess/status", {
@@ -150,6 +151,17 @@ if (chessMode) {
 					headers: { authorization: `Bearer ${key}` },
 				});
 				if (current !== generation) return false;
+				if (response.status === 401) {
+					chessKey = "";
+					document.getElementById("sj-frame")?.remove();
+					clearInterval(poll);
+					error.textContent = "Chess access key is invalid or unavailable.";
+					window.parent.postMessage(
+						{ type: "gurts-chess-status", authorized: false },
+						event.origin
+					);
+					return null;
+				}
 				if (!response.ok) throw new Error();
 				const result = await response.json();
 				if (current !== generation) return false;
@@ -172,22 +184,23 @@ if (chessMode) {
 				}
 				return result.available === true;
 			} catch {
-				if (current !== generation) return false;
-				chessKey = "";
-				document.getElementById("sj-frame")?.remove();
-				clearInterval(poll);
-				error.textContent = "Chess access key is invalid or unavailable.";
-				window.parent.postMessage(
-					{ type: "gurts-chess-status", authorized: false },
-					event.origin
-				);
+				// The key was not refused, so keep the page open and ask again.
+				if (current === generation && !chessKey)
+					error.textContent = "Could not check Chess access. Retrying…";
 				return false;
 			}
 		};
-		if ((await status()) && current === generation) {
-			chessKey = key;
-			void navigate(chessUrl, true);
-			poll = setInterval(() => void status(), 15000);
-		}
+		let opened = false;
+		const check = async () => {
+			const usable = await status();
+			if (usable && !opened && current === generation) {
+				opened = true;
+				chessKey = key;
+				void navigate(chessUrl, true);
+			}
+			return usable;
+		};
+		if ((await check()) !== null && current === generation)
+			poll = setInterval(() => void check(), 15000);
 	});
 }

@@ -188,3 +188,80 @@ for (const [input, expected, route, mode, goFails = false] of [
 			assert.equal(transport, undefined);
 		}
 	);
+
+test("Chess retries after a failed access check and stops only when the key is refused", async () => {
+	const replies = [503, 200, 503, 401];
+	const messages = [];
+	const elements = {};
+	const parent = { postMessage: (message) => messages.push(message) };
+	let receive,
+		poll,
+		opened = 0,
+		removed = 0;
+	const element = (id) =>
+		(elements[id] ||= { addEventListener() {}, textContent: "" });
+	const context = vm.createContext({
+		window: { parent, addEventListener: (_name, fn) => (receive = fn) },
+		setInterval: (fn) => (poll = fn),
+		clearInterval: () => (poll = undefined),
+		fetch: async () => {
+			const status = replies.shift();
+			return {
+				status,
+				ok: status === 200,
+				json: async () => ({ available: true }),
+			};
+		},
+		URLSearchParams,
+		initProxySettings: () => ({
+			ready: Promise.resolve(),
+			selectManagedChess: async () => true,
+			getState: () => ({ mode: "chess", connectionState: "ready" }),
+		}),
+		document: {
+			addEventListener() {},
+			getElementById: (id) =>
+				id === "sj-frame"
+					? opened
+						? { remove: () => removed++ }
+						: null
+					: element(id),
+			body: { dataset: {}, appendChild() {} },
+		},
+		location: { search: "?app=chess" },
+		registerSW: async () => {},
+		$scramjetLoadController: () => ({
+			ScramjetController: class {
+				init() {}
+				createFrame() {
+					return { frame: { remove() {} }, go: () => opened++ };
+				}
+			},
+		}),
+		BareMux: { BareMuxConnection: class {} },
+	});
+	vm.runInContext(
+		readFileSync("public/index.js", "utf8").replace(/^import.*\n/, ""),
+		context
+	);
+	const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+	await receive({
+		origin: "https://gurtsgames.lovable.app",
+		source: parent,
+		data: { type: "gurts-chess-key", key: "cg_" + "a".repeat(64) },
+	});
+	assert.match(elements["sj-error"].textContent, /Retrying/);
+	assert.equal(opened, 0);
+	poll();
+	await settle();
+	assert.equal(opened, 1);
+	poll();
+	await settle();
+	assert.equal(removed, 0);
+	assert.ok(!messages.some((message) => message.authorized === false));
+	poll();
+	await settle();
+	assert.equal(removed, 1);
+	assert.equal(messages.at(-1).authorized, false);
+	assert.equal(poll, undefined);
+});
