@@ -162,6 +162,41 @@
 		</main>
 		<div id="browse-toolbar" aria-label="Browser controls">
 			<button type="button" id="browser-home">← Home</button>
+			<div class="page-controls" role="group" aria-label="Page navigation">
+				<button
+					type="button"
+					id="browser-back"
+					aria-label="Go back"
+					title="Go back"
+					disabled
+				>
+					<svg viewBox="0 0 24 24" aria-hidden="true">
+						<path d="M15 5l-7 7 7 7" />
+					</svg>
+				</button>
+				<button
+					type="button"
+					id="browser-forward"
+					aria-label="Go forward"
+					title="Go forward"
+					disabled
+				>
+					<svg viewBox="0 0 24 24" aria-hidden="true">
+						<path d="M9 5l7 7-7 7" />
+					</svg>
+				</button>
+				<button
+					type="button"
+					id="browser-refresh"
+					aria-label="Refresh page"
+					title="Refresh page"
+					disabled
+				>
+					<svg viewBox="0 0 24 24" aria-hidden="true">
+						<path d="M20 5v5h-5M19.5 10A8 8 0 1 0 20 14" />
+					</svg>
+				</button>
+			</div>
 			<span>Gurt's Browser</span>
 			<a
 				class="chess-direct"

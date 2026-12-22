@@ -87,6 +87,9 @@ for (const [input, expected, route, mode, goFails = false] of [
 				"proxy-settings": { open: true },
 				"open-chess": { addEventListener() {} },
 				"browser-home": { addEventListener() {} },
+				"browser-back": { addEventListener() {} },
+				"browser-forward": { addEventListener() {} },
+				"browser-refresh": { addEventListener() {} },
 			};
 			const parent = { postMessage() {} };
 			const context = vm.createContext({
@@ -143,7 +146,9 @@ for (const [input, expected, route, mode, goFails = false] of [
 						init() {}
 						createFrame() {
 							return {
+								addEventListener() {},
 								frame: {
+									addEventListener() {},
 									remove: () => {
 										appended = undefined;
 									},
@@ -253,7 +258,11 @@ test("Chess retries after a failed access check and stops only when the key is r
 			ScramjetController: class {
 				init() {}
 				createFrame() {
-					return { frame: { remove() {} }, go: () => opened++ };
+					return {
+						addEventListener() {},
+						frame: { addEventListener() {}, remove() {} },
+						go: () => opened++,
+					};
 				}
 			},
 		}),
