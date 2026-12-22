@@ -3,9 +3,9 @@ const socketOptions = "headers: requestHeaders\n    });";
 const sessionInit =
 	"    this.session = new libcurl.HTTPSession({\n      proxy: this.proxy\n    });";
 
-function replaceOnce(source, before, after) {
+export function replaceOnce(source, before, after) {
 	if (source.split(before).length !== 2)
-		throw new Error("CurlTransport compatibility changed; review the adapter.");
+		throw new Error("Upstream compatibility changed; review the adapter.");
 	return source.replace(before, after);
 }
 
