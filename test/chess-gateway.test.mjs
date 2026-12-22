@@ -375,14 +375,23 @@ test("gateway diagnostics are bounded and do not log request data", async () => 
 		gateway.relay({ url, headers: { Cookie: "secret" }, body: "" });
 	await relay("https://example.test/secret");
 	await relay("https://example.test/secret");
+	await relay("https://user:secret@example.test:444/secret?secret#secret");
+	await relay("https://challenges.cloudflare.com/secret");
+	await relay("blob:secret");
+	await relay("secret");
 	await relay("https://www.chess.com/?secret=1");
 	await relay("https://www.chess.com/?secret=2");
 	await relay("https://www.chess.com/?secret=3");
 	assert.deepEqual(logs, [
-		"[chess-gateway] request rejected by destination policy",
+		"[chess-gateway] request rejected by destination policy: example.test (address)",
+		"[chess-gateway] request rejected by destination policy: challenges.cloudflare.com (address)",
+		"[chess-gateway] request rejected by destination policy: blob: (address)",
+		"[chess-gateway] request rejected by destination policy: invalid address",
 		"[chess-gateway] relay client-error response",
 		"[chess-gateway] upstream transport failure",
 	]);
+	for (let i = 0; i < 100; i++) await relay(`https://site${i}.test/`);
+	assert.equal(logs.length, 50);
 });
 
 test("WebSocket gateway rejects an offsite target before dialing the proxy", async () => {
