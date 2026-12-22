@@ -236,6 +236,20 @@ function allowedRequest(url, method, headers) {
 	}
 	return !navigation(headers) || isChessSiteHost(url.hostname);
 }
+// Site name and a fixed reason only: never the path, query, headers or body.
+function describeRejection(value, headers) {
+	try {
+		const { protocol, hostname } = new URL(value);
+		const reason = !chessTarget(value)
+			? "address"
+			: navigation(headers)
+				? "navigation"
+				: "method";
+		return `${hostname || protocol} (${reason})`;
+	} catch {
+		return "invalid address";
+	}
+}
 function responseEnvelope(
 	status,
 	headers = {},
@@ -401,10 +415,12 @@ export function createChessGateway({
 		activeSockets = 0;
 	const available = () => !!agent && budget.available;
 	const lastLog = new Map();
-	// Log fixed categories only; never log targets, headers, bodies or credentials.
+	// Log fixed categories and blocked site names; never paths, headers, bodies or credentials.
 	function note(category) {
 		const now = Date.now();
-		if (now - (lastLog.get(category) ?? -Infinity) < 60000) return;
+		for (const [name, at] of lastLog)
+			if (now - at >= 60000) lastLog.delete(name);
+		if (lastLog.has(category) || lastLog.size >= 50) return;
 		lastLog.set(category, now);
 		diagnosticLog(`[chess-gateway] ${category}`);
 	}
@@ -435,7 +451,9 @@ export function createChessGateway({
 		const url = chessTarget(payload?.url);
 		const method = String(payload?.method || "GET").toUpperCase();
 		if (!allowedRequest(url, method, headers)) {
-			note("request rejected by destination policy");
+			note(
+				`request rejected by destination policy: ${describeRejection(payload?.url, headers)}`
+			);
 			return navigation(headers) ? redirectHome() : denied();
 		}
 		if (!available()) {
