@@ -27,10 +27,12 @@ export function createChessAccess({
 		return {
 			resetAt,
 			verifiedUntil: 0,
+			unlimited: false, // Set by the database for administrators' own keys.
 			recorded: 0, // Total the database has confirmed, from every gateway.
 			reporting: 0, // Sent to the database, not confirmed yet.
 			pending: 0, // Counted here, not sent yet.
 			get remaining() {
+				if (this.unlimited) return limit;
 				return Math.max(
 					0,
 					limit - this.recorded - this.reporting - this.pending
@@ -45,8 +47,8 @@ export function createChessAccess({
 			charge(bytes) {
 				if (!this.available || !Number.isSafeInteger(bytes) || bytes < 0)
 					return false;
-				const allowed = bytes <= this.remaining;
-				this.pending += Math.min(bytes, this.remaining);
+				const allowed = this.unlimited || bytes <= this.remaining;
+				this.pending += allowed ? bytes : this.remaining;
 				return allowed;
 			},
 		};
@@ -109,6 +111,7 @@ export function createChessAccess({
 		}
 		// Overlapping replies can arrive out of order; the total only grows.
 		quota.recorded = Math.max(quota.recorded, claim.used);
+		quota.unlimited = claim.unlimited === true;
 		quota.verifiedUntil = Math.min(resetAt, timestamp + 60000);
 		return quota;
 	}

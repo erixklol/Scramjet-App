@@ -422,7 +422,10 @@ export function createChessGateway({
 	});
 	let active = 0,
 		activeSockets = 0;
-	const available = () => !!agent && budget.available;
+	const uncapped = { available: true, charge: () => true };
+	// Administrators' keys do not use or hit the shared process limit.
+	const sharedBudget = (quota) => (quota?.unlimited ? uncapped : budget);
+	const available = (quota) => !!agent && sharedBudget(quota).available;
 	const lastLog = new Map();
 	// Log fixed categories and blocked site names; never paths, headers, bodies or credentials.
 	function note(category) {
@@ -435,20 +438,21 @@ export function createChessGateway({
 	}
 	function combined(quota) {
 		if (!quota) return budget; // internal test fixture calls only
+		const shared = sharedBudget(quota);
 		let refused = false;
 		return {
 			get available() {
-				return !refused && quota.available && budget.available;
+				return !refused && quota.available && shared.available;
 			},
 			get quotaExceeded() {
 				return refused || !quota.available;
 			},
 			charge(bytes) {
-				if (!budget.available || !quota.charge(bytes)) {
+				if (!shared.available || !quota.charge(bytes)) {
 					refused = true;
 					return false;
 				}
-				return budget.charge(bytes);
+				return shared.charge(bytes);
 			},
 		};
 	}
@@ -461,6 +465,7 @@ export function createChessGateway({
 	};
 	async function relay(payload, quota) {
 		const requestBudget = combined(quota);
+		const shared = sharedBudget(quota);
 		const headers = safeHeaders(payload?.headers);
 		const url = chessTarget(payload?.url);
 		const method = String(payload?.method || "GET").toUpperCase();
@@ -470,7 +475,7 @@ export function createChessGateway({
 			);
 			return navigation(headers) ? redirectHome() : denied();
 		}
-		if (!available()) {
+		if (!available(quota)) {
 			note("connection disabled or bandwidth cap reached");
 			return unavailable(
 				503,
@@ -501,7 +506,7 @@ export function createChessGateway({
 		)
 			return responseEnvelope(413);
 		if (!requestBudget.charge(body.length + 2048)) {
-			if (requestBudget.quotaExceeded && budget.available) return quotaLimit();
+			if (requestBudget.quotaExceeded && shared.available) return quotaLimit();
 			note("connection disabled or bandwidth cap reached");
 			return unavailable(503, "Shared Chess proxy bandwidth limit reached.");
 		}
@@ -519,8 +524,8 @@ export function createChessGateway({
 			else if (response.status >= 400) note("relay client-error response");
 			return response;
 		} catch (error) {
-			if (requestBudget.quotaExceeded && budget.available) return quotaLimit();
-			if (!budget.available) {
+			if (requestBudget.quotaExceeded && shared.available) return quotaLimit();
+			if (!shared.available) {
 				note("connection disabled or bandwidth cap reached");
 				return unavailable(503, "Shared Chess proxy bandwidth limit reached.");
 			}
@@ -545,7 +550,8 @@ export function createChessGateway({
 					.send({ error: "Chess access key invalid or unavailable." });
 			return reply.send({
 				enabled: !!agent,
-				available: available() && quota.available,
+				available: available(quota) && quota.available,
+				unlimited: quota.unlimited,
 				remaining: quota.remaining,
 				limit: CHESS_HOURLY_BYTES,
 				resetAt: new Date(quota.resetAt).toISOString(),
@@ -571,7 +577,7 @@ export function createChessGateway({
 		);
 	}
 	function upgrade(request, socket, head) {
-		if (!sameOrigin(request) || !available() || activeSockets >= 6) {
+		if (!sameOrigin(request) || !agent || activeSockets >= 6) {
 			socket.destroy();
 			return;
 		}

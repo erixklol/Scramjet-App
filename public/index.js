@@ -172,6 +172,7 @@ if (chessMode) {
 						available: result.available,
 						remaining: result.remaining,
 						limit: result.limit,
+						unlimited: result.unlimited === true,
 						resetAt: result.resetAt,
 					},
 					event.origin

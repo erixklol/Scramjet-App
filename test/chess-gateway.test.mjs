@@ -480,3 +480,29 @@ test("direct mode skips the proxy but keeps the host check, TLS validation and o
 	});
 	agent.destroy();
 });
+
+test("an unlimited key works past the process limit, which still stops other keys", async () => {
+	const gateway = createChessGateway({
+		enabled: true,
+		direct: true,
+		limit: 4096,
+		agentFactory: () => ({}),
+		diagnosticLog: () => {},
+		fetchUpstream: async (_agent, _url, _method, _headers, _body, budget) => ({
+			status: budget.charge(1_000_000) ? 200 : 500,
+		}),
+	});
+	const key = (unlimited) => ({
+		unlimited,
+		available: true,
+		charge: () => true,
+	});
+	const load = async (quota, url = CHESS_HOME) =>
+		(await gateway.relay({ url, body: "" }, quota)).status;
+	assert.equal(await load(key(true)), 200);
+	assert.equal(gateway.budget.used, 0);
+	assert.equal(await load(key(false)), 500);
+	assert.equal(await load(key(false)), 503);
+	assert.equal(await load(key(true)), 200);
+	assert.equal(await load(key(true), "https://example.org/"), 403);
+});
