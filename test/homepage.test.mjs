@@ -52,6 +52,10 @@ for (const [input, expected, route, mode, goFails = false] of [
 	["", undefined, "?app=chess", "custom"],
 	["", undefined, "?app=chess", "default"],
 	["", "https://www.chess.com/", "?app=chess", "chess", true],
+	["", "https://www.chess.com/", "?open=chess", "default"],
+	["", "https://www.chess.com/", "?open=chess", "custom"],
+	["", undefined, "?open=chess", "chess"],
+	["", undefined, "?open=https://evil.test/", "default"],
 ])
 	test(
 		"browser navigation: " +
@@ -162,7 +166,14 @@ for (const [input, expected, route, mode, goFails = false] of [
 				context
 			);
 			let prevented = false;
-			if (route) {
+			if (route.startsWith("?open=")) {
+				await new Promise((resolve) => setTimeout(resolve, 0));
+				if (route !== "?open=chess") {
+					assert.equal(registered, false);
+					assert.equal(destination, undefined);
+					return;
+				}
+			} else if (route) {
 				assert.equal(destination, undefined);
 				const data = { type: "gurts-chess-key", key: "cg_" + "a".repeat(64) };
 				await receive({ origin: "https://evil.test", source: parent, data });

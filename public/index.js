@@ -119,6 +119,10 @@ document.addEventListener("keydown", (event) => {
 	if (event.key === "Escape") proxyPanel.open = false;
 });
 
+// "Open Chess" on the main site: a fixed shortcut, so a link can't open other sites.
+if (new URLSearchParams(location.search).get("open") === "chess")
+	void navigate(chessUrl);
+
 // Key entry belongs to the main site; never pass access keys in URLs.
 if (chessMode) {
 	const parents = new Set([
