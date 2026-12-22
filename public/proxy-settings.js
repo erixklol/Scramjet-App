@@ -335,6 +335,7 @@ export function initProxySettings(connection) {
 		ready,
 		control,
 		selectManagedChess,
+		reconnectDefault: () => ready.then(() => apply(null)),
 		getState: () => ({ mode, connectionState, generation }),
 	};
 }

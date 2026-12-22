@@ -5,7 +5,9 @@ import { hostname } from "node:os";
 import { server as wisp, logging } from "@mercuryworkshop/wisp-js/server";
 import Fastify from "fastify";
 import fastifyStatic from "@fastify/static";
+import { createChessAccess } from "./chess-access.js";
 import { createChessGateway } from "./chess-gateway.js";
+import { createStickyProxies } from "./chess-sticky.js";
 import { adaptCurlTransport } from "./libcurl-adapter.js";
 
 import { scramjetPath } from "@mercuryworkshop/scramjet/path";
@@ -13,7 +15,9 @@ import { libcurlPath } from "@mercuryworkshop/libcurl-transport";
 import { baremuxPath } from "@mercuryworkshop/bare-mux/node";
 
 const publicPath = fileURLToPath(new URL("../public/", import.meta.url));
-const chessGateway = createChessGateway();
+const chessAccess = createChessAccess();
+const chessGateway = createChessGateway({ access: chessAccess });
+const stickyProxies = createStickyProxies({ access: chessAccess });
 // Apply the narrowly scoped compatibility patch to the pinned upstream bundle.
 const curlSource = readFileSync(libcurlPath + "/index.mjs", "utf8");
 const personalCurlSource = adaptCurlTransport(curlSource);
@@ -38,7 +42,13 @@ const fastify = Fastify({
 			.on("upgrade", (req, socket, head) => {
 				if (req.url === "/chess/socket")
 					chessGateway.upgrade(req, socket, head);
-				else if (req.url === "/wisp/") wisp.routeRequest(req, socket, head);
+				else if (req.url === "/wisp/")
+					wisp.routeRequest(
+						req,
+						socket,
+						head,
+						stickyProxies.connection(req, socket)
+					);
 				else socket.end();
 			});
 	},
@@ -59,6 +69,7 @@ fastify.addHook("onSend", async (request, reply, payload) => {
 });
 
 chessGateway.register(fastify);
+stickyProxies.register(fastify);
 
 fastify.register(fastifyStatic, {
 	root: publicPath,
