@@ -45,6 +45,54 @@ if (chessMode) {
 	document.getElementById("browser-home").textContent = "Chess home";
 }
 
+const backButton = document.getElementById("browser-back");
+const forwardButton = document.getElementById("browser-forward");
+const refreshButton = document.getElementById("browser-refresh");
+let activeFrame;
+
+// Scramjet deletes `navigation` from proxied windows, so read it with this page's getter.
+const readNavigation = Object.getOwnPropertyDescriptor(
+	window,
+	"navigation"
+)?.get;
+function pageHistory() {
+	const page = activeFrame?.frame.contentWindow;
+	// Without a window the getter would return this page's own history.
+	return page && readNavigation?.call(page);
+}
+function updatePageControls() {
+	const open = Boolean(activeFrame?.frame.contentWindow);
+	const history = pageHistory();
+	refreshButton.disabled = !open;
+	backButton.disabled = !open || history?.canGoBack === false;
+	forwardButton.disabled = !open || history?.canGoForward === false;
+}
+function trackPage() {
+	// Each document has its own history object; adding the same listener twice is harmless.
+	pageHistory()?.addEventListener("currententrychange", updatePageControls);
+	updatePageControls();
+}
+// The frame shares history with this tab, so history.back() on its first page
+// would leave Gurt's Browser. The Navigation API stays inside the frame.
+function step(direction) {
+	const history = pageHistory();
+	if (!history) {
+		if (activeFrame?.frame.contentWindow) activeFrame[direction]();
+		return;
+	}
+	if (!(direction === "back" ? history.canGoBack : history.canGoForward))
+		return;
+	const { committed, finished } = history[direction]();
+	// A newer click or page load can cancel this one.
+	committed.catch(() => {});
+	finished.catch(() => {});
+}
+backButton.addEventListener("click", () => step("back"));
+forwardButton.addEventListener("click", () => step("forward"));
+refreshButton.addEventListener("click", () => {
+	if (activeFrame?.frame.contentWindow) activeFrame.reload();
+});
+
 async function navigate(url, requireManagedChess = false) {
 	error.textContent = "";
 	errorCode.textContent = "";
@@ -88,6 +136,10 @@ async function navigate(url, requireManagedChess = false) {
 		frame.frame.id = "sj-frame";
 		frame.frame.title = "Browser content";
 		document.body.appendChild(frame.frame);
+		activeFrame = frame;
+		frame.addEventListener("urlchange", trackPage);
+		frame.frame.addEventListener("load", trackPage);
+		updatePageControls();
 		await frame.go(url);
 	} catch {
 		frame?.frame.remove();

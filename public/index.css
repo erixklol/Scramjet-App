@@ -500,6 +500,42 @@ body[data-chess="true"] .chess-direct {
 #browser-home:hover {
 	background: #303030;
 }
+.page-controls {
+	display: flex;
+	gap: 4px;
+}
+.page-controls button {
+	display: grid;
+	place-items: center;
+	width: 32px;
+	height: 32px;
+	padding: 0;
+	cursor: pointer;
+	background: transparent;
+	color: var(--text);
+	border: 0;
+	border-radius: 8px;
+}
+.page-controls button:hover {
+	background: #303030;
+}
+.page-controls button:disabled {
+	background: transparent;
+	opacity: 0.35;
+	cursor: default;
+}
+.page-controls button:focus-visible {
+	outline-offset: -2px;
+}
+.page-controls svg {
+	width: 18px;
+	height: 18px;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 2;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
 body:has(#sj-frame) .browser-home {
 	animation: none;
 	transform: none;
@@ -584,6 +620,10 @@ body[data-chess="true"]:has(#sj-frame) .browser-home {
 }
 @media (max-width: 520px) {
 	#browse-toolbar > span {
+		display: none;
+	}
+	/* Leaves room for the page controls; the panel still shows the status. */
+	body:has(#sj-frame) #proxy-mode {
 		display: none;
 	}
 	.chess-launch {
