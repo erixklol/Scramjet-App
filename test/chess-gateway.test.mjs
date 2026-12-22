@@ -19,6 +19,7 @@ test("strict destination validation handles host lookalikes, ports and protocols
 		"https://www.chess.com/play",
 		"https://images.chesscomfiles.com/a",
 		"https://challenges.cloudflare.com/turnstile/v0/api.js",
+		"https://challenges.cloudflare.com/turnstile/v0/g/17ee31ac63b7/api.js?onload=x&render=explicit",
 		"https://challenges.cloudflare.com/cdn-cgi/challenge-platform/fixture",
 	])
 		assert.ok(chessTarget(url));
@@ -35,6 +36,8 @@ test("strict destination validation handles host lookalikes, ports and protocols
 		"https://evil.test/#chess.com",
 		"https://challenges.cloudflare.com/",
 		"https://challenges.cloudflare.com/turnstile/v0/siteverify",
+		"https://challenges.cloudflare.com/turnstile/v0/g/17ee31ac63b7/siteverify",
+		"https://challenges.cloudflare.com/turnstile/v0/g/a/b/api.js",
 		"https://challenges.cloudflare.com.evil.test/turnstile/v0/api.js",
 		"https://challenges.cloudflare.com/cdn-cgi/challenge-platform/%2f..%2fother",
 		"https://other.cloudflare.com/turnstile/v0/api.js",
@@ -91,6 +94,15 @@ test("only genuine HTTPS challenge resources are permitted, not top-level naviga
 		CHESS_HOME
 	);
 	assert.equal((await request(script, "POST")).status, 403);
+	assert.equal(
+		(
+			await request(
+				"https://challenges.cloudflare.com/turnstile/v0/g/17ee31ac63b7/api.js",
+				"POST"
+			)
+		).status,
+		403
+	);
 	assert.equal((await request(frame, "DELETE")).status, 403);
 	assert.equal(
 		(
