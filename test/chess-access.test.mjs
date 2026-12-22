@@ -31,6 +31,7 @@ function database() {
 			return Response.json({
 				allowed: true,
 				used: row.used,
+				unlimited: row.unlimited,
 				reset_at: new Date(row.end).toISOString(),
 			});
 		},
@@ -113,4 +114,21 @@ test("an unconfigured database fails closed", async () => {
 		await createChessAccess({ dbUrl: "", dbKey: "" }).authorize(keys[0]),
 		null
 	);
+});
+
+test("administrators have no hourly limit, usage is still recorded, and losing the role restores it", async () => {
+	const db = database();
+	const access = createChessAccess(db.options);
+	const row = db.rows.get(digest(keys[0]));
+	row.unlimited = true;
+	const quota = await access.authorize(keys[0]);
+	assert.equal(quota.charge(CHESS_HOURLY_BYTES * 3), true);
+	assert.equal(quota.available, true);
+	assert.equal(quota.remaining, CHESS_HOURLY_BYTES);
+	await access.authorize(keys[0]);
+	assert.equal(row.used, CHESS_HOURLY_BYTES * 3);
+	row.unlimited = false;
+	await access.authorize(keys[0]);
+	assert.equal(quota.available, false);
+	assert.equal(quota.charge(1), false);
 });
