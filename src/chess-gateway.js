@@ -16,11 +16,13 @@ const domains = ["chess.com", "chesscomfiles.com"];
 const isChessSiteHost = (host) =>
 	host === "chess.com" || host.endsWith(".chess.com");
 const verificationHost = "challenges.cloudflare.com";
+// Cloudflare redirects api.js to a versioned copy, e.g. /turnstile/v0/g/<hash>/api.js.
+const verificationScript = /^\/turnstile\/v0\/(?:[a-z]\/[0-9a-f]+\/)?api\.js$/;
 const isChessHost = (host) =>
 	domains.some((domain) => host === domain || host.endsWith("." + domain));
 const isVerificationResource = (url) =>
 	url.hostname === verificationHost &&
-	(url.pathname === "/turnstile/v0/api.js" ||
+	(verificationScript.test(url.pathname) ||
 		(url.pathname.startsWith("/cdn-cgi/challenge-platform/") &&
 			!/%(?:2f|5c|2e)/i.test(url.pathname)));
 const forbiddenHeaders =
@@ -228,7 +230,7 @@ function allowedRequest(url, method, headers) {
 			isVerificationResource(url) &&
 			["GET", "HEAD", "POST", "OPTIONS"].includes(method) &&
 			(!navigation(headers) || headers["sec-fetch-dest"] === "iframe") &&
-			(url.pathname !== "/turnstile/v0/api.js" ||
+			(!verificationScript.test(url.pathname) ||
 				["GET", "HEAD"].includes(method))
 		);
 	}
