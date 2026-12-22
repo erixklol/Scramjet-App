@@ -22,4 +22,6 @@ async function registerSW() {
 	}
 
 	await navigator.serviceWorker.register(stockSW, { updateViaCache: "none" });
+	// On a first visit the frame would otherwise load before the worker is active.
+	await navigator.serviceWorker.ready;
 }
