@@ -13,6 +13,13 @@ export function adaptScramjet(source) {
 		socketHeaders +
 			',...(c=>c&&{Cookie:c})(e.cookieStore.getCookies(new URL(String(n.args[0]).replace(/^ws/i,"http"),e.url),!1))'
 	);
+	// A page can read back an address Scramjet has already rewritten and use it
+	// again, as Chess.com does for its board and pieces. Rewriting it twice breaks it.
+	source = replaceOnce(
+		source,
+		"let i=a(e,r);if(!i)return e;",
+		"let i=a(e,r);if(!i)return e;if(i.href.startsWith(location.origin+n.$W.prefix))return i.href;"
+	);
 	// Tells the page about each new cookie. Scramjet sends the cookie's position
 	// in the list instead, so pages keep using the old value.
 	return replaceOnce(

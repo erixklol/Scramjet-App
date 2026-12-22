@@ -49,6 +49,35 @@ test("a WebSocket to a site without cookies has no Cookie header", () => {
 	assert.equal("Cookie" in headers, false);
 });
 
+test("an address that is already proxied is not rewritten again", () => {
+	const adapted = adaptScramjet(source);
+	const start = adapted.indexOf("function a(e,t){try{return new URL(e,t)}");
+	const rewrite = new Function(
+		"n",
+		"i",
+		"location",
+		adapted.slice(start, adapted.indexOf("function c(e){", start)) + "return l;"
+	)(
+		{ $W: { prefix: "/scramjet/" }, hD: encodeURIComponent },
+		{},
+		{
+			origin: "https://browser.test",
+		}
+	);
+	const page = { base: new URL("https://www.chess.com/play") };
+	const once = rewrite("/board.png", page);
+	assert.equal(
+		once,
+		"https://browser.test/scramjet/https%3A%2F%2Fwww.chess.com%2Fboard.png"
+	);
+	assert.equal(rewrite(once, page), once);
+	// A site still can't use this to reach Gurt's Browser itself.
+	assert.equal(
+		rewrite("https://browser.test/scramjet/../chess/open", page),
+		"https://browser.test/scramjet/https%3A%2F%2Fbrowser.test%2Fchess%2Fopen"
+	);
+});
+
 test("adapter rejects an unexpected upstream bundle", () => {
 	assert.throws(() => adaptScramjet("other"), /compatibility changed/);
 });
