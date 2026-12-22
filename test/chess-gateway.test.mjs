@@ -54,7 +54,7 @@ test("strict destination validation handles host lookalikes, ports and protocols
 	);
 });
 
-test("only genuine HTTPS challenge resources are permitted, not top-level navigation or verification API calls", async () => {
+test("only genuine HTTPS challenge resources are permitted, not other navigation or verification API calls", async () => {
 	const calls = [];
 	const gateway = createChessGateway({
 		enabled: true,
@@ -90,9 +90,19 @@ test("only genuine HTTPS challenge resources are permitted, not top-level naviga
 				"Sec-Fetch-Mode": "navigate",
 				"Sec-Fetch-Dest": "document",
 			})
-		).headers.location[0],
-		CHESS_HOME
+		).status,
+		200
 	);
+	for (const url of [script, "https://challenges.cloudflare.com/other"])
+		assert.equal(
+			(
+				await request(url, "GET", {
+					"Sec-Fetch-Mode": "navigate",
+					"Sec-Fetch-Dest": "document",
+				})
+			).headers.location[0],
+			CHESS_HOME
+		);
 	assert.equal((await request(script, "POST")).status, 403);
 	assert.equal(
 		(
@@ -118,7 +128,7 @@ test("only genuine HTTPS challenge resources are permitted, not top-level naviga
 			.status,
 		403
 	);
-	assert.equal(calls.length, 3);
+	assert.equal(calls.length, 4);
 });
 
 test("credentials are server configuration and spoofed hop headers are dropped", () => {

@@ -225,13 +225,13 @@ function allowedRequest(url, method, headers) {
 	if (!url) return false;
 	if (url.hostname === verificationHost) {
 		// Let the genuine challenge script/embedded frame run; do not permit
-		// external top-level navigation, arbitrary methods or verification APIs.
+		// arbitrary methods or verification APIs. Scramjet can label the embedded
+		// frame "document", so its destination cannot tell it from a page load.
 		return (
 			isVerificationResource(url) &&
 			["GET", "HEAD", "POST", "OPTIONS"].includes(method) &&
-			(!navigation(headers) || headers["sec-fetch-dest"] === "iframe") &&
 			(!verificationScript.test(url.pathname) ||
-				["GET", "HEAD"].includes(method))
+				(!navigation(headers) && ["GET", "HEAD"].includes(method)))
 		);
 	}
 	return !navigation(headers) || isChessSiteHost(url.hostname);
