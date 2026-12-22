@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import https from "node:https";
+import tls from "node:tls";
+import { PassThrough } from "node:stream";
 import Fastify from "fastify";
 import { WebSocket } from "ws";
 import {
@@ -438,4 +440,43 @@ test("WebSocket gateway rejects an offsite target before dialing the proxy", asy
 	} finally {
 		await new Promise((resolve) => server.close(resolve));
 	}
+});
+
+test("direct mode skips the proxy but keeps the host check, TLS validation and off switch", async (t) => {
+	const chosen = (options) => {
+		let proxy = "none";
+		const gateway = createChessGateway({
+			enabled: true,
+			proxyUrl: "test:test@proxy.test:8080",
+			agentFactory: (value) => ((proxy = value), {}),
+			...options,
+		});
+		return [proxy, gateway.available()];
+	};
+	assert.deepEqual(chosen({ direct: true }), [null, true]);
+	assert.equal(chosen({ direct: false })[0].host, "proxy.test");
+	assert.deepEqual(chosen({ direct: false, proxyUrl: "" }), ["none", false]);
+	assert.deepEqual(chosen({ direct: true, enabled: false }), ["none", false]);
+
+	const connect = t.mock.method(tls, "connect", () => {
+		const socket = new PassThrough();
+		socket.setTimeout = () => {};
+		process.nextTick(() => socket.emit("error", new Error("fixture")));
+		return socket;
+	});
+	const agent = new ChessProxyAgent(null);
+	const get = (url) =>
+		new Promise((resolve, reject) =>
+			https.get(url, { agent }, resolve).on("error", reject)
+		);
+	await assert.rejects(get("https://evil.test"), /blocked/);
+	assert.equal(connect.mock.callCount(), 0);
+	await assert.rejects(get(CHESS_HOME), /Destination TLS failed/);
+	assert.deepEqual(connect.mock.calls[0].arguments[0], {
+		host: "www.chess.com",
+		port: 443,
+		servername: "www.chess.com",
+		rejectUnauthorized: true,
+	});
+	agent.destroy();
 });

@@ -132,6 +132,34 @@ export class ChessProxyAgent extends https.Agent {
 			completed = true;
 			callback(error, socket);
 		};
+		const secure = (connection) => {
+			const secured = tls.connect({
+				...connection,
+				servername: host,
+				rejectUnauthorized: true,
+			});
+			secured.setTimeout(10000, () =>
+				secured.destroy(new Error("TLS timed out."))
+			);
+			secured.once("error", (error) =>
+				finish(
+					new Error(
+						error.message === "TLS timed out."
+							? "TLS timed out."
+							: "Destination TLS failed."
+					)
+				)
+			);
+			secured.once("secureConnect", () => {
+				secured.setTimeout(0);
+				finish(null, secured);
+			});
+		};
+		// No proxy: connect straight from this server, under the same host check.
+		if (!this.proxy) {
+			secure({ host, port: 443 });
+			return undefined;
+		}
 		const tunnel = http.request({
 			hostname: this.proxy.host,
 			port: this.proxy.port,
@@ -168,27 +196,7 @@ export class ChessProxyAgent extends https.Agent {
 				return;
 			}
 			if (head.length) socket.unshift(head);
-			const secured = tls.connect({
-				socket,
-				servername: host,
-				rejectUnauthorized: true,
-			});
-			secured.setTimeout(10000, () =>
-				secured.destroy(new Error("TLS timed out."))
-			);
-			secured.once("error", (error) =>
-				finish(
-					new Error(
-						error.message === "TLS timed out."
-							? "TLS timed out."
-							: "Destination TLS failed."
-					)
-				)
-			);
-			secured.once("secureConnect", () => {
-				secured.setTimeout(0);
-				finish(null, secured);
-			});
+			secure({ socket });
 		});
 		tunnel.end();
 		return undefined;
@@ -394,19 +402,20 @@ function sameOrigin(request) {
 export function createChessGateway({
 	proxyUrl = process.env.CHESS_PROXY_URL,
 	enabled = process.env.CHESS_PROXY_ENABLED === "true",
+	direct = process.env.CHESS_DIRECT !== "false",
 	limit = Number(process.env.CHESS_PROXY_MAX_BYTES || 20000000),
 	fetchUpstream = upstreamFetch,
 	agentFactory = (proxy) => new ChessProxyAgent(proxy),
 	diagnosticLog = console.info,
 	access = createChessAccess(),
 } = {}) {
-	const proxy = enabled ? readProxyConfig(proxyUrl) : null;
+	const proxy = enabled && !direct ? readProxyConfig(proxyUrl) : null;
 	const budget = createBudget(
 		Number.isSafeInteger(limit) && limit > 0
 			? Math.min(limit, 80000000)
 			: 20000000
 	);
-	const agent = proxy ? agentFactory(proxy) : null;
+	const agent = enabled && (direct || proxy) ? agentFactory(proxy) : null;
 	const sockets = new WebSocketServer({
 		noServer: true,
 		maxPayload: maxUpload,
@@ -443,8 +452,13 @@ export function createChessGateway({
 			},
 		};
 	}
-	const quotaLimit = () =>
-		unavailable(429, "Hourly Chess access allowance reached or expired.");
+	const quotaLimit = () => {
+		note("hourly key allowance reached");
+		return unavailable(
+			429,
+			"Hourly Chess access allowance reached or expired."
+		);
+	};
 	async function relay(payload, quota) {
 		const requestBudget = combined(quota);
 		const headers = safeHeaders(payload?.headers);
@@ -513,7 +527,7 @@ export function createChessGateway({
 			note("upstream transport failure");
 			return unavailable(
 				502,
-				`The residential Chess connection failed (${chessFailureReason(error)}). Contact the site owner.`
+				`The Chess connection failed (${chessFailureReason(error)}). Contact the site owner.`
 			);
 		} finally {
 			active--;
