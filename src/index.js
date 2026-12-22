@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "url";
@@ -9,6 +10,7 @@ import { createChessAccess } from "./chess-access.js";
 import { createChessGateway } from "./chess-gateway.js";
 import { createStickyProxies } from "./chess-sticky.js";
 import { adaptCurlTransport } from "./libcurl-adapter.js";
+import { adaptScramjet } from "./scramjet-adapter.js";
 
 import { scramjetPath } from "@mercuryworkshop/scramjet/path";
 import { libcurlPath } from "@mercuryworkshop/libcurl-transport";
@@ -21,6 +23,10 @@ const stickyProxies = createStickyProxies({ access: chessAccess });
 // Apply the narrowly scoped compatibility patch to the pinned upstream bundle.
 const curlSource = readFileSync(libcurlPath + "/index.mjs", "utf8");
 const personalCurlSource = adaptCurlTransport(curlSource);
+const scramjetSource = adaptScramjet(
+	readFileSync(scramjetPath + "/scramjet.all.js", "utf8")
+);
+const scramjetTag = `"${createHash("sha256").update(scramjetSource).digest("hex")}"`;
 
 // Wisp Configuration: Refer to the documentation at https://www.npmjs.com/package/@mercuryworkshop/wisp-js
 
@@ -78,6 +84,14 @@ fastify.register(fastifyStatic, {
 fastify.get("/personal-curl/index.mjs", (_request, reply) =>
 	reply.type("application/javascript").send(personalCurlSource)
 );
+
+// Every proxied page loads this, so let browsers keep it until it changes.
+fastify.get("/scram/scramjet.all.js", (request, reply) => {
+	reply.header("Cache-Control", "no-cache").header("ETag", scramjetTag);
+	if (request.headers["if-none-match"] === scramjetTag)
+		return reply.code(304).send();
+	return reply.type("application/javascript").send(scramjetSource);
+});
 
 fastify.register(fastifyStatic, {
 	root: scramjetPath,
